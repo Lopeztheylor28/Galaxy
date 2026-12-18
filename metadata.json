@@ -1,0 +1,6 @@
+{
+  "name": "Galaxy Network",
+  "description": "Panel privado de sanciones de Galaxy Network con inicio de sesión de administrador y conexión a AdvancedBan.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
