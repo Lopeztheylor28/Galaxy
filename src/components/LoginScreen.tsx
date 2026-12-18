@@ -5,7 +5,7 @@ import { MediaImage } from './MediaImage';
 export interface AuthSession {
   token: string;
   username: string;
-  role: 'owner' | 'staff';
+  role: 'owner' | 'senior' | 'staff';
   source: 'env' | 'setup' | 'db';
 }
 
@@ -62,13 +62,15 @@ export function LoginScreen({ initialNotice = '', onAuthenticated }: LoginScreen
           const invData = (await invRes.json()) as {
             valid?: boolean;
             label?: string;
+            targetRole?: 'senior' | 'staff';
             error?: string;
           };
 
           if (cancelled) return;
           if (invRes.ok && invData.valid) {
             setInviteToken(rawInvite);
-            setInviteLabel(invData.label || 'Equipo de Galaxy Network');
+            const roleTag = invData.targetRole === 'senior' ? 'Encargado' : 'Staff';
+            setInviteLabel(`${roleTag} · ${invData.label || 'Galaxy Network'}`);
             setMode('register');
             return;
           }
@@ -148,7 +150,7 @@ export function LoginScreen({ initialNotice = '', onAuthenticated }: LoginScreen
       const data = (await res.json()) as {
         token?: string;
         username?: string;
-        role?: 'owner' | 'staff';
+        role?: 'owner' | 'senior' | 'staff';
         source?: 'env' | 'setup' | 'db';
         error?: string;
       };

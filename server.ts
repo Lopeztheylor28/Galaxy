@@ -8,7 +8,7 @@ import { createServer as createViteServer } from 'vite';
 
 type StatusFilter = 'all' | 'active' | 'history';
 type TypeFilter = 'all' | 'ban' | 'mute' | 'warning' | 'kick';
-type UserRole = 'owner' | 'staff';
+type UserRole = 'owner' | 'senior' | 'staff';
 
 interface PunishmentRow {
   id: number | string;
@@ -44,7 +44,7 @@ interface StaffUserRow {
   username: string;
   password_salt: string;
   password_hash: string;
-  role: 'staff';
+  role: 'senior' | 'staff';
   active: number;
   created_at: number;
   last_login_at: number | null;
@@ -54,6 +54,7 @@ interface InviteRow {
   id: number;
   token_hash: string;
   label: string;
+  target_role: 'senior' | 'staff';
   created_by: string;
   created_at: number;
   expires_at: number;
@@ -212,7 +213,7 @@ function verifySessionToken(token: string): AuthSessionPayload | null {
       typeof parsed.sub !== 'string' ||
       typeof parsed.jti !== 'string' ||
       typeof parsed.exp !== 'number' ||
-      (parsed.role !== 'owner' && parsed.role !== 'staff') ||
+      (parsed.role !== 'owner' && parsed.role !== 'senior' && parsed.role !== 'staff') ||
       (parsed.src !== 'env' && parsed.src !== 'setup' && parsed.src !== 'db')
     ) {
       return null;
@@ -329,6 +330,7 @@ async function ensureStaffTables(db: mysql.Pool): Promise<void> {
       \`id\` INT UNSIGNED NOT NULL AUTO_INCREMENT,
       \`token_hash\` VARCHAR(64) NOT NULL,
       \`label\` VARCHAR(64) NOT NULL DEFAULT '',
+      \`target_role\` VARCHAR(16) NOT NULL DEFAULT 'staff',
       \`created_by\` VARCHAR(32) NOT NULL,
       \`created_at\` BIGINT NOT NULL,
       \`expires_at\` BIGINT NOT NULL,
@@ -339,6 +341,20 @@ async function ensureStaffTables(db: mysql.Pool): Promise<void> {
       UNIQUE KEY \`uniq_invite_token_hash\` (\`token_hash\`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
+
+  // Backward-compatible migration if panel_invites already existed without target_role
+  try {
+    const [colRows] = await db.query(
+      `SHOW COLUMNS FROM \`panel_invites\` LIKE 'target_role'`
+    );
+    if (Array.isArray(colRows) && colRows.length === 0) {
+      await db.query(
+        `ALTER TABLE \`panel_invites\` ADD COLUMN \`target_role\` VARCHAR(16) NOT NULL DEFAULT 'staff' AFTER \`label\``
+      );
+    }
+  } catch {
+    // Ignore if ALTER is unavailable
+  }
 
   staffSchemaReadyKey = poolKey;
 }
@@ -355,21 +371,24 @@ async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction
     return;
   }
 
-  // Immediately revoke access for suspended/deleted DB staff accounts
+  // Immediately revoke access or reflect role changes for DB users
   if (payload.src === 'db' && typeof payload.uid === 'number') {
     const db = getPool();
     if (db) {
       try {
         await ensureStaffTables(db);
         const [rows] = await db.query(
-          `SELECT id, active FROM \`panel_users\` WHERE id = ? LIMIT 1`,
+          `SELECT id, active, role FROM \`panel_users\` WHERE id = ? LIMIT 1`,
           [payload.uid]
         );
-        const row = Array.isArray(rows) ? (rows[0] as { id: number; active: number } | undefined) : undefined;
+        const row = Array.isArray(rows)
+          ? (rows[0] as { id: number; active: number; role: string } | undefined)
+          : undefined;
         if (!row || Number(row.active) !== 1) {
           res.status(401).json({ error: 'Tu cuenta fue desactivada o eliminada.' });
           return;
         }
+        payload.role = row.role === 'senior' ? 'senior' : 'staff';
       } catch {
         res.status(503).json({ error: 'No se pudo validar tu sesión en este momento.' });
         return;
@@ -383,10 +402,47 @@ async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction
 
 function requireOwner(req: AuthedRequest, res: Response, next: NextFunction): void {
   if (!req.admin || req.admin.role !== 'owner') {
-    res.status(403).json({ error: 'Solo el administrador principal puede realizar esta acción.' });
+    res.status(403).json({ error: 'Solo el dueño principal puede realizar esta acción.' });
     return;
   }
   next();
+}
+
+function requireModerator(req: AuthedRequest, res: Response, next: NextFunction): void {
+  if (!req.admin || (req.admin.role !== 'owner' && req.admin.role !== 'senior')) {
+    res.status(403).json({
+      error: 'Solo el dueño o los rangos superiores pueden aplicar o quitar sanciones.',
+    });
+    return;
+  }
+  next();
+}
+
+function computeOfflineUuid(name: string): string {
+  // Standard Minecraft offline-mode UUID v3 (32 lowercase hex chars without dashes)
+  const digest = crypto.createHash('md5').update(`OfflinePlayer:${name}`).digest();
+  digest[6] = (digest[6] & 0x0f) | 0x30;
+  digest[8] = (digest[8] & 0x3f) | 0x80;
+  return digest.toString('hex');
+}
+
+function parseDurationMs(durationValue: unknown): number {
+  if (durationValue === 'permanent' || durationValue === -1 || durationValue === '-1') {
+    return -1;
+  }
+  const num = Number(durationValue);
+  if (!Number.isFinite(num) || num <= 0) return -1;
+  // Cap custom duration at 10 years
+  return Math.min(Math.floor(num), 10 * 365 * 24 * 3600 * 1000);
+}
+
+function formatCalculationLabel(durationMs: number): string {
+  if (durationMs === -1) return 'none';
+  const totalMinutes = Math.round(durationMs / 60000);
+  if (totalMinutes < 60) return `${totalMinutes}m`;
+  const totalHours = Math.round(totalMinutes / 60);
+  if (totalHours < 48) return `${totalHours}h`;
+  return `${Math.round(totalHours / 24)}d`;
 }
 
 function getTableNames() {
@@ -506,7 +562,7 @@ async function startServer() {
       await ensureStaffTables(db);
       const tokenHash = hashToken(rawToken);
       const [rows] = await db.query(
-        `SELECT id, label, expires_at, max_uses, uses_count, revoked
+        `SELECT id, label, target_role, expires_at, max_uses, uses_count, revoked
          FROM \`panel_invites\`
          WHERE token_hash = ? LIMIT 1`,
         [tokenHash]
@@ -528,6 +584,7 @@ async function startServer() {
       res.json({
         valid: true,
         label: invite.label || 'Equipo de Galaxy Network',
+        targetRole: invite.target_role === 'senior' ? 'senior' : 'staff',
         expiresAt: Number(invite.expires_at),
       });
     } catch {
@@ -593,7 +650,7 @@ async function startServer() {
         await conn.beginTransaction();
 
         const [inviteRows] = await conn.query(
-          `SELECT id, expires_at, max_uses, uses_count, revoked
+          `SELECT id, target_role, expires_at, max_uses, uses_count, revoked
            FROM \`panel_invites\`
            WHERE token_hash = ? LIMIT 1 FOR UPDATE`,
           [tokenHash]
@@ -623,12 +680,14 @@ async function startServer() {
           return;
         }
 
+        const assignedRole: 'senior' | 'staff' =
+          invite.target_role === 'senior' ? 'senior' : 'staff';
         const now = Date.now();
         const { salt, hash } = hashPassword(rawPass);
         const [insertResult] = await conn.query(
           `INSERT INTO \`panel_users\` (username, password_salt, password_hash, role, active, created_at, last_login_at)
-           VALUES (?, ?, ?, 'staff', 1, ?, ?)`,
-          [rawUser, salt, hash, now, now]
+           VALUES (?, ?, ?, ?, 1, ?, ?)`,
+          [rawUser, salt, hash, assignedRole, now, now]
         );
 
         await conn.query(
@@ -645,7 +704,7 @@ async function startServer() {
           sub: rawUser,
           jti: crypto.randomUUID(),
           exp,
-          role: 'staff',
+          role: assignedRole,
           src: 'db',
           uid,
         });
@@ -653,7 +712,7 @@ async function startServer() {
         res.status(201).json({
           token,
           username: rawUser,
-          role: 'staff',
+          role: assignedRole,
           source: 'db',
           expiresAt: exp,
         });
@@ -812,19 +871,21 @@ async function startServer() {
             staff.id,
           ]);
           clearAttempts(clientKey);
+          const resolvedRole: 'senior' | 'staff' =
+            staff.role === 'senior' ? 'senior' : 'staff';
           const exp = Date.now() + TOKEN_TTL_MS;
           const token = signSessionToken({
             sub: staff.username,
             jti: crypto.randomUUID(),
             exp,
-            role: 'staff',
+            role: resolvedRole,
             src: 'db',
             uid: staff.id,
           });
           res.json({
             token,
             username: staff.username,
-            role: 'staff',
+            role: resolvedRole,
             source: 'db',
             expiresAt: exp,
           });
@@ -944,7 +1005,7 @@ async function startServer() {
          ORDER BY created_at DESC`
       );
       const [inviteRows] = await db.query(
-        `SELECT id, label, created_by, created_at, expires_at, max_uses, uses_count, revoked
+        `SELECT id, label, target_role, created_by, created_at, expires_at, max_uses, uses_count, revoked
          FROM \`panel_invites\`
          ORDER BY created_at DESC
          LIMIT 50`
@@ -956,7 +1017,7 @@ async function startServer() {
           return {
             id: row.id,
             username: row.username,
-            role: row.role,
+            role: row.role === 'senior' ? 'senior' : 'staff',
             active: Number(row.active) === 1,
             createdAt: Number(row.created_at),
             lastLoginAt: row.last_login_at ? Number(row.last_login_at) : null,
@@ -967,6 +1028,7 @@ async function startServer() {
           return {
             id: row.id,
             label: row.label,
+            targetRole: row.target_role === 'senior' ? 'senior' : 'staff',
             createdBy: row.created_by,
             createdAt: Number(row.created_at),
             expiresAt: Number(row.expires_at),
@@ -992,6 +1054,8 @@ async function startServer() {
 
     const label =
       typeof req.body?.label === 'string' ? req.body.label.trim().slice(0, 64) : '';
+    const targetRole: 'senior' | 'staff' =
+      req.body?.targetRole === 'senior' ? 'senior' : 'staff';
     const rawHours = Number(req.body?.expiresInHours);
     const expiresInHours =
       Number.isFinite(rawHours) && rawHours >= 1 ? Math.min(Math.floor(rawHours), 720) : 72;
@@ -1007,15 +1071,24 @@ async function startServer() {
       const expiresAt = now + expiresInHours * 3600 * 1000;
 
       const [result] = await db.query(
-        `INSERT INTO \`panel_invites\` (token_hash, label, created_by, created_at, expires_at, max_uses, uses_count, revoked)
-         VALUES (?, ?, ?, ?, ?, ?, 0, 0)`,
-        [tokenHash, label || 'Invitación de staff', req.admin?.sub || 'owner', now, expiresAt, maxUses]
+        `INSERT INTO \`panel_invites\` (token_hash, label, target_role, created_by, created_at, expires_at, max_uses, uses_count, revoked)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0)`,
+        [
+          tokenHash,
+          label || (targetRole === 'senior' ? 'Alto rango' : 'Invitación de staff'),
+          targetRole,
+          req.admin?.sub || 'owner',
+          now,
+          expiresAt,
+          maxUses,
+        ]
       );
 
       res.status(201).json({
         id: Number((result as mysql.ResultSetHeader).insertId),
         token: rawToken,
-        label: label || 'Invitación de staff',
+        label: label || (targetRole === 'senior' ? 'Alto rango' : 'Invitación de staff'),
+        targetRole,
         expiresAt,
         maxUses,
       });
@@ -1044,18 +1117,34 @@ async function startServer() {
   app.patch('/api/team/users/:id', requireAuth, requireOwner, async (req, res) => {
     const db = getPool();
     const id = Number(req.params.id);
-    const active = req.body?.active;
-    if (!db || !Number.isInteger(id) || id <= 0 || typeof active !== 'boolean') {
+    if (!db || !Number.isInteger(id) || id <= 0) {
       res.status(400).json({ error: 'Solicitud no válida.' });
+      return;
+    }
+
+    const sets: string[] = [];
+    const params: Array<string | number> = [];
+
+    if (typeof req.body?.active === 'boolean') {
+      sets.push('active = ?');
+      params.push(req.body.active ? 1 : 0);
+    }
+    if (req.body?.role === 'senior' || req.body?.role === 'staff') {
+      sets.push('role = ?');
+      params.push(req.body.role);
+    }
+
+    if (sets.length === 0) {
+      res.status(400).json({ error: 'No hay cambios válidos para aplicar.' });
       return;
     }
 
     try {
       await ensureStaffTables(db);
-      await db.query(`UPDATE \`panel_users\` SET active = ? WHERE id = ?`, [active ? 1 : 0, id]);
+      await db.query(`UPDATE \`panel_users\` SET ${sets.join(', ')} WHERE id = ?`, [...params, id]);
       res.json({ ok: true });
     } catch {
-      res.status(500).json({ error: 'No se pudo actualizar el estado del usuario.' });
+      res.status(500).json({ error: 'No se pudo actualizar el usuario.' });
     }
   });
 
@@ -1256,6 +1345,300 @@ async function startServer() {
           'No se pudieron consultar las sanciones en MySQL. Comprueba que AdvancedBan tenga MySQL activo y que las tablas Punishments y PunishmentHistory existan.'
         )
       );
+    }
+  });
+
+  // Owner & senior (Encargado) only: Create a new punishment in AdvancedBan
+  app.post('/api/punishments', requireAuth, requireModerator, async (req: AuthedRequest, res) => {
+    const db = getPool();
+    if (!db) {
+      res.status(503).json({ error: 'La base de datos MySQL no está configurada.' });
+      return;
+    }
+
+    const rawName = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+    const rawKind = typeof req.body?.kind === 'string' ? req.body.kind.toLowerCase() : '';
+    const rawReason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 200) : '';
+    const durationMs = parseDurationMs(req.body?.durationMs);
+
+    if (!/^[a-zA-Z0-9_]{3,16}$/.test(rawName)) {
+      res.status(400).json({
+        error: 'Introduce un nick de Minecraft válido (3 a 16 caracteres, letras, números o guion bajo).',
+      });
+      return;
+    }
+
+    let punishmentType: string;
+    let isInstantKick = false;
+    if (rawKind === 'ban') {
+      punishmentType = durationMs === -1 ? 'BAN' : 'TEMP_BAN';
+    } else if (rawKind === 'mute') {
+      punishmentType = durationMs === -1 ? 'MUTE' : 'TEMP_MUTE';
+    } else if (rawKind === 'warning') {
+      punishmentType = durationMs === -1 ? 'WARNING' : 'TEMP_WARNING';
+    } else if (rawKind === 'kick') {
+      punishmentType = 'KICK';
+      isInstantKick = true;
+    } else {
+      res.status(400).json({ error: 'Tipo de sanción no válido.' });
+      return;
+    }
+
+    const now = Date.now();
+    const endMs = isInstantKick ? now : durationMs === -1 ? -1 : now + durationMs;
+    const reasonValue = rawReason || 'none';
+    const operator = req.admin?.sub || 'ADMIN';
+    const calculation = isInstantKick ? 'none' : formatCalculationLabel(durationMs);
+
+    const { activeTable, historyTable } = getTableNames();
+
+    try {
+      // Reuse existing player UUID from AdvancedBan tables when available
+      let uuid = computeOfflineUuid(rawName);
+      const [uuidRows] = await db.query(
+        `SELECT uuid FROM \`${historyTable}\` WHERE LOWER(name) = LOWER(?) AND uuid IS NOT NULL AND uuid <> '' ORDER BY start DESC LIMIT 1`,
+        [rawName]
+      );
+      if (Array.isArray(uuidRows) && uuidRows.length > 0) {
+        const found = (uuidRows[0] as { uuid?: string }).uuid;
+        if (found && found.trim()) uuid = found.trim();
+      }
+
+      const conn = await db.getConnection();
+      try {
+        await conn.beginTransaction();
+
+        let createdId: number | string = 0;
+
+        if (!isInstantKick) {
+          // If the player already has an active punishment of the same family, remove old one first to avoid conflict
+          if (rawKind === 'ban') {
+            await conn.query(
+              `DELETE FROM \`${activeTable}\` WHERE LOWER(name) = LOWER(?) AND UPPER(punishmentType) IN ('BAN','TEMP_BAN')`,
+              [rawName]
+            );
+          } else if (rawKind === 'mute') {
+            await conn.query(
+              `DELETE FROM \`${activeTable}\` WHERE LOWER(name) = LOWER(?) AND UPPER(punishmentType) IN ('MUTE','TEMP_MUTE')`,
+              [rawName]
+            );
+          }
+
+          const [insertActive] = await conn.query(
+            `INSERT INTO \`${activeTable}\` (name, uuid, reason, operator, punishmentType, start, end, calculation)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+            [rawName, uuid, reasonValue, operator, punishmentType, now, endMs, calculation]
+          );
+          createdId = Number((insertActive as mysql.ResultSetHeader).insertId);
+        }
+
+        const [insertHistory] = await conn.query(
+          `INSERT INTO \`${historyTable}\` (name, uuid, reason, operator, punishmentType, start, end, calculation)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          [rawName, uuid, reasonValue, operator, punishmentType, now, endMs, calculation]
+        );
+        if (!createdId) {
+          createdId = Number((insertHistory as mysql.ResultSetHeader).insertId);
+        }
+
+        await conn.commit();
+
+        res.status(201).json({
+          ok: true,
+          item: sanitizeRow({
+            id: createdId,
+            name: rawName,
+            reason: reasonValue,
+            operator,
+            punishmentType,
+            start: now,
+            end: endMs,
+            source: isInstantKick ? 'history' : 'active',
+          }),
+        });
+      } catch (err) {
+        await conn.rollback();
+        throw err;
+      } finally {
+        conn.release();
+      }
+    } catch {
+      res.status(503).json({
+        error:
+          'No se pudo guardar la sanción en MySQL. Verifica que el usuario de la base de datos tenga permisos de escritura (INSERT, UPDATE, DELETE).',
+      });
+    }
+  });
+
+  // Owner & senior (Encargado) only: Update duration (temp <-> permanent) or reason of an active punishment
+  app.patch('/api/punishments/:id', requireAuth, requireModerator, async (req, res) => {
+    const db = getPool();
+    const id = Number(req.params.id);
+    if (!db || !Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'Sanción no válida.' });
+      return;
+    }
+
+    const { activeTable, historyTable } = getTableNames();
+
+    try {
+      const [rows] = await db.query(
+        `SELECT id, name, reason, operator, punishmentType, start, end, calculation
+         FROM \`${activeTable}\`
+         WHERE id = ? LIMIT 1`,
+        [id]
+      );
+      const existing = Array.isArray(rows)
+        ? (rows[0] as (PunishmentRow & { calculation?: string | null }) | undefined)
+        : undefined;
+      if (!existing) {
+        res.status(404).json({ error: 'Solo se pueden editar sanciones que estén activas.' });
+        return;
+      }
+
+      const nextReason =
+        typeof req.body?.reason === 'string'
+          ? req.body.reason.trim().slice(0, 200) || 'none'
+          : String(existing.reason || 'none');
+
+      let nextEnd = safeTimestamp(existing.end);
+      let nextType = String(existing.punishmentType || 'BAN').toUpperCase();
+      let nextCalc = String(existing.calculation || 'none');
+
+      if (req.body?.durationMs !== undefined) {
+        const durationMs = parseDurationMs(req.body.durationMs);
+        nextEnd = durationMs === -1 ? -1 : Date.now() + durationMs;
+        nextCalc = formatCalculationLabel(durationMs);
+
+        if (nextType === 'BAN' || nextType === 'TEMP_BAN') {
+          nextType = durationMs === -1 ? 'BAN' : 'TEMP_BAN';
+        } else if (nextType === 'MUTE' || nextType === 'TEMP_MUTE') {
+          nextType = durationMs === -1 ? 'MUTE' : 'TEMP_MUTE';
+        } else if (nextType === 'WARNING' || nextType === 'TEMP_WARNING') {
+          nextType = durationMs === -1 ? 'WARNING' : 'TEMP_WARNING';
+        } else if (nextType === 'IP_BAN' || nextType === 'TEMP_IP_BAN') {
+          nextType = durationMs === -1 ? 'IP_BAN' : 'TEMP_IP_BAN';
+        }
+      }
+
+      const conn = await db.getConnection();
+      try {
+        await conn.beginTransaction();
+
+        await conn.query(
+          `UPDATE \`${activeTable}\`
+           SET reason = ?, end = ?, punishmentType = ?, calculation = ?
+           WHERE id = ?`,
+          [nextReason, nextEnd, nextType, nextCalc, id]
+        );
+
+        await conn.query(
+          `UPDATE \`${historyTable}\`
+           SET reason = ?, end = ?, punishmentType = ?, calculation = ?
+           WHERE name = ? AND start = ? AND UPPER(punishmentType) = ?`,
+          [
+            nextReason,
+            nextEnd,
+            nextType,
+            nextCalc,
+            existing.name,
+            safeTimestamp(existing.start),
+            String(existing.punishmentType || '').toUpperCase(),
+          ]
+        );
+
+        await conn.commit();
+      } catch (err) {
+        await conn.rollback();
+        throw err;
+      } finally {
+        conn.release();
+      }
+
+      res.json({
+        ok: true,
+        item: sanitizeRow({
+          ...existing,
+          reason: nextReason,
+          end: nextEnd,
+          punishmentType: nextType,
+          source: 'active',
+        }),
+      });
+    } catch {
+      res.status(503).json({
+        error: 'No se pudo actualizar la sanción en MySQL.',
+      });
+    }
+  });
+
+  // Owner & senior (Encargado) only: Lift active punishment (unban/unmute/unwarn) or remove kick from history
+  app.delete('/api/punishments/:id', requireAuth, requireModerator, async (req: AuthedRequest, res) => {
+    const db = getPool();
+    const id = Number(req.params.id);
+    const scope = req.query.scope === 'history' ? 'history' : 'active';
+    if (!db || !Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'Sanción no válida.' });
+      return;
+    }
+
+    const { activeTable, historyTable } = getTableNames();
+
+    try {
+      if (scope === 'history') {
+        const isOwner = req.admin?.role === 'owner';
+        const [result] = await db.query(
+          isOwner
+            ? `DELETE FROM \`${historyTable}\` WHERE id = ?`
+            : `DELETE FROM \`${historyTable}\` WHERE id = ? AND UPPER(punishmentType) = 'KICK'`,
+          [id]
+        );
+        if ((result as mysql.ResultSetHeader).affectedRows === 0) {
+          res.status(404).json({ error: 'Registro no encontrado en el historial o no permitido.' });
+          return;
+        }
+        res.json({ ok: true, message: 'Registro eliminado del historial.' });
+        return;
+      }
+
+      const [rows] = await db.query(
+        `SELECT id, name, punishmentType, start FROM \`${activeTable}\` WHERE id = ? LIMIT 1`,
+        [id]
+      );
+      const existing = Array.isArray(rows) ? (rows[0] as PunishmentRow | undefined) : undefined;
+      if (!existing) {
+        res.status(404).json({ error: 'La sanción ya no está activa.' });
+        return;
+      }
+
+      const conn = await db.getConnection();
+      try {
+        await conn.beginTransaction();
+        await conn.query(`DELETE FROM \`${activeTable}\` WHERE id = ?`, [id]);
+        await conn.query(
+          `UPDATE \`${historyTable}\`
+           SET end = ?
+           WHERE name = ? AND start = ? AND UPPER(punishmentType) = ?`,
+          [
+            Date.now(),
+            existing.name,
+            safeTimestamp(existing.start),
+            String(existing.punishmentType || '').toUpperCase(),
+          ]
+        );
+        await conn.commit();
+      } catch (err) {
+        await conn.rollback();
+        throw err;
+      } finally {
+        conn.release();
+      }
+
+      res.json({ ok: true, message: 'Sanción retirada correctamente.' });
+    } catch {
+      res.status(503).json({
+        error: 'No se pudo retirar la sanción en MySQL.',
+      });
     }
   });
 

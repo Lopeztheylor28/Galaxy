@@ -5,7 +5,7 @@ import { formatDateTime } from '../utils/punishments';
 interface StaffUser {
   id: number;
   username: string;
-  role: string;
+  role: 'senior' | 'staff';
   active: boolean;
   createdAt: number;
   lastLoginAt: number | null;
@@ -14,6 +14,7 @@ interface StaffUser {
 interface InviteItem {
   id: number;
   label: string;
+  targetRole: 'senior' | 'staff';
   createdBy: string;
   createdAt: number;
   expiresAt: number;
@@ -34,6 +35,7 @@ export function TeamTab({ token, onUnauthorized }: TeamTabProps) {
   const [errorMsg, setErrorMsg] = useState('');
 
   const [label, setLabel] = useState('');
+  const [targetRole, setTargetRole] = useState<'senior' | 'staff'>('staff');
   const [expiresInHours, setExpiresInHours] = useState('72');
   const [maxUses, setMaxUses] = useState('1');
   const [creating, setCreating] = useState(false);
@@ -92,7 +94,8 @@ export function TeamTab({ token, onUnauthorized }: TeamTabProps) {
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
-          label: label.trim() || 'Invitación de staff',
+          label: label.trim() || (targetRole === 'senior' ? 'Alto rango' : 'Invitación de staff'),
+          targetRole,
           expiresInHours: Number(expiresInHours),
           maxUses: Number(maxUses),
         }),
@@ -152,6 +155,32 @@ export function TeamTab({ token, onUnauthorized }: TeamTabProps) {
       setRefreshTick((t) => t + 1);
     } catch {
       setErrorMsg('Error al actualizar la cuenta.');
+    }
+  };
+
+  const handleChangeRole = async (user: StaffUser, nextRole: 'senior' | 'staff') => {
+    setErrorMsg('');
+    try {
+      const res = await fetch(`/api/team/users/${user.id}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ role: nextRole }),
+      });
+      if (res.status === 401) {
+        onUnauthorized('Tu sesión ha expirado. Inicia sesión nuevamente.');
+        return;
+      }
+      if (!res.ok) {
+        const data = (await res.json()) as { error?: string };
+        setErrorMsg(data.error || 'No se pudo cambiar el rango.');
+        return;
+      }
+      setRefreshTick((t) => t + 1);
+    } catch {
+      setErrorMsg('Error al cambiar el rango.');
     }
   };
 
@@ -233,22 +262,37 @@ export function TeamTab({ token, onUnauthorized }: TeamTabProps) {
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-12 gap-4">
-          <div className="sm:col-span-6">
+          <div className="sm:col-span-4">
             <label htmlFor="invite-label" className="block text-xs font-medium text-slate-300 mb-1.5">
-              Nota o nombre del staff (opcional)
+              Nota o nombre (opcional)
             </label>
             <input
               id="invite-label"
               type="text"
               value={label}
               onChange={(e) => setLabel(e.target.value)}
-              placeholder="Ej. Moderador Carlos"
+              placeholder="Ej. Socio / Mano derecha"
               maxLength={64}
               className="w-full px-3.5 py-2.5 text-sm bg-[#070B14] border border-sky-200/[0.14] rounded-md text-white placeholder:text-slate-500 focus:border-[#38BDF8]"
             />
           </div>
 
           <div className="sm:col-span-3">
+            <label htmlFor="invite-role" className="block text-xs font-medium text-slate-300 mb-1.5">
+              Permiso asignado
+            </label>
+            <select
+              id="invite-role"
+              value={targetRole}
+              onChange={(e) => setTargetRole(e.target.value as 'senior' | 'staff')}
+              className="w-full px-3 py-2.5 text-sm bg-[#070B14] border border-sky-200/[0.14] rounded-md text-white focus:border-[#38BDF8]"
+            >
+              <option value="staff" className="bg-[#0E1525]">Staff (solo ver)</option>
+              <option value="senior" className="bg-[#0E1525]">Encargado (sancionar)</option>
+            </select>
+          </div>
+
+          <div className="sm:col-span-2">
             <label htmlFor="invite-exp" className="block text-xs font-medium text-slate-300 mb-1.5">
               Caducidad
             </label>
@@ -258,7 +302,7 @@ export function TeamTab({ token, onUnauthorized }: TeamTabProps) {
               onChange={(e) => setExpiresInHours(e.target.value)}
               className="w-full px-3 py-2.5 text-sm bg-[#070B14] border border-sky-200/[0.14] rounded-md text-white focus:border-[#38BDF8]"
             >
-              <option value="24" className="bg-[#0E1525]">24 horas</option>
+              <option value="24" className="bg-[#0E1525]">24 h</option>
               <option value="72" className="bg-[#0E1525]">3 días</option>
               <option value="168" className="bg-[#0E1525]">7 días</option>
               <option value="720" className="bg-[#0E1525]">30 días</option>
@@ -349,8 +393,8 @@ export function TeamTab({ token, onUnauthorized }: TeamTabProps) {
               <thead>
                 <tr className="border-b border-sky-200/[0.08] text-xs text-slate-400">
                   <th className="py-3 px-6 font-medium">Usuario</th>
+                  <th className="py-3 px-4 font-medium">Rango</th>
                   <th className="py-3 px-4 font-medium">Estado</th>
-                  <th className="py-3 px-4 font-medium hidden sm:table-cell">Registrado</th>
                   <th className="py-3 px-4 font-medium hidden md:table-cell">Último acceso</th>
                   <th className="py-3 px-6 font-medium text-right">Acciones</th>
                 </tr>
@@ -361,13 +405,23 @@ export function TeamTab({ token, onUnauthorized }: TeamTabProps) {
                     <td className="py-3.5 px-6 font-medium text-white whitespace-nowrap">
                       {user.username}
                     </td>
+                    <td className="py-3.5 px-4 whitespace-nowrap">
+                      <select
+                        aria-label={`Rango de ${user.username}`}
+                        value={user.role}
+                        onChange={(e) =>
+                          handleChangeRole(user, e.target.value as 'senior' | 'staff')
+                        }
+                        className="px-2.5 py-1.5 text-xs font-medium bg-[#070B14] border border-sky-200/[0.14] rounded text-slate-200 focus:border-[#38BDF8]"
+                      >
+                        <option value="staff" className="bg-[#0E1525]">Staff (solo ver)</option>
+                        <option value="senior" className="bg-[#0E1525]">Encargado (sancionar)</option>
+                      </select>
+                    </td>
                     <td className="py-3.5 px-4 whitespace-nowrap text-xs">
                       <span className={user.active ? 'text-[#7DD3FC] font-medium' : 'text-red-300 font-medium'}>
                         {user.active ? 'Activa' : 'Suspendida'}
                       </span>
-                    </td>
-                    <td className="py-3.5 px-4 hidden sm:table-cell text-xs font-mono text-slate-400 tabular-nums whitespace-nowrap">
-                      {formatDateTime(user.createdAt)}
                     </td>
                     <td className="py-3.5 px-4 hidden md:table-cell text-xs font-mono text-slate-400 tabular-nums whitespace-nowrap">
                       {user.lastLoginAt ? formatDateTime(user.lastLoginAt) : '—'}
@@ -426,6 +480,7 @@ export function TeamTab({ token, onUnauthorized }: TeamTabProps) {
               <thead>
                 <tr className="border-b border-sky-200/[0.08] text-xs text-slate-400">
                   <th className="py-3 px-6 font-medium">Nota</th>
+                  <th className="py-3 px-4 font-medium">Rango</th>
                   <th className="py-3 px-4 font-medium">Usos</th>
                   <th className="py-3 px-4 font-medium hidden sm:table-cell">Caduca</th>
                   <th className="py-3 px-4 font-medium">Estado</th>
@@ -439,6 +494,9 @@ export function TeamTab({ token, onUnauthorized }: TeamTabProps) {
                   return (
                     <tr key={inv.id} className="hover:bg-white/[0.02]">
                       <td className="py-3 px-6 text-slate-200">{inv.label}</td>
+                      <td className="py-3 px-4 text-xs text-slate-300 whitespace-nowrap">
+                        {inv.targetRole === 'senior' ? 'Encargado' : 'Staff'}
+                      </td>
                       <td className="py-3 px-4 font-mono text-xs text-slate-300 tabular-nums whitespace-nowrap">
                         {inv.usesCount} / {inv.maxUses}
                       </td>

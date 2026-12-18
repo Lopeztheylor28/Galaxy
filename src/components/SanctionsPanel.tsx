@@ -3,7 +3,6 @@ import {
   AlertTriangle,
   Ban,
   Check,
-  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Copy,
@@ -12,6 +11,7 @@ import {
   Loader2,
   LogOut,
   MicOff,
+  Plus,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -22,7 +22,6 @@ import {
   computeCounts,
   exportPunishmentsCsv,
   formatDateTime,
-  formatDuration,
   formatPunishmentType,
   formatRemaining,
   getTypeCategory,
@@ -33,6 +32,7 @@ import {
   type PunishmentTypeFilter,
 } from '../utils/punishments';
 import type { AuthSession } from './LoginScreen';
+import { CreatePunishmentModal, PunishmentDetailModal } from './PunishmentModals';
 import { TeamTab } from './TeamTab';
 
 type PanelTab = 'sanciones' | 'equipo' | 'conexion' | 'cuenta';
@@ -69,7 +69,7 @@ UseMySQL: true
 MySQL:
   IP: "tu-host-mysql.com"
   DB-Name: "galaxy_advancedban"
-  Username: "usuario_solo_lectura"
+  Username: "usuario_advancedban"
   Password: "tu_password_segura"
   Port: 3306`;
 
@@ -102,12 +102,20 @@ function TypeIcon({ punishmentType }: { punishmentType: string }) {
 
 export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsPanelProps) {
   const isOwner = session.role === 'owner';
+  const canModerate = session.role === 'owner' || session.role === 'senior';
+  const roleLabel =
+    session.role === 'owner'
+      ? 'Dueño'
+      : session.role === 'senior'
+        ? 'Encargado'
+        : 'Staff';
   const [activeTab, setActiveTab] = useState<PanelTab>('sanciones');
   const [searchInput, setSearchInput] = useState('');
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<PunishmentStatusFilter>('all');
   const [typeFilter, setTypeFilter] = useState<PunishmentTypeFilter>('all');
   const [page, setPage] = useState(1);
+  const [createOpen, setCreateOpen] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [configured, setConfigured] = useState(false);
@@ -154,14 +162,6 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
     }, 280);
     return () => window.clearTimeout(timer);
   }, [searchInput]);
-
-  useEffect(() => {
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && selectedRecord) setSelectedRecord(null);
-    };
-    window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
-  }, [selectedRecord]);
 
   useEffect(() => {
     if (activeTab !== 'sanciones' || importedRecords !== null) {
@@ -393,8 +393,7 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
 
           <div className="flex items-center gap-3 shrink-0">
             <span className="hidden lg:inline text-xs text-slate-400 whitespace-nowrap">
-              <span className="font-mono text-white">{session.username}</span> ·{' '}
-              {isOwner ? 'Dueño' : 'Staff'}
+              <span className="font-mono text-white">{session.username}</span> · {roleLabel}
             </span>
             <button
               type="button"
@@ -427,23 +426,27 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
                 </p>
               </div>
 
-              {isOwner && (
+              {(canModerate || isOwner) && (
                 <div className="flex flex-wrap items-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium rounded-md border border-sky-200/[0.14] bg-[#0E1525] text-slate-200 hover:bg-[#141E33] transition-colors cursor-pointer whitespace-nowrap min-h-[40px]"
-                  >
-                    <Upload className="w-4 h-4" aria-hidden="true" />
-                    Importar CSV / JSON
-                  </button>
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept=".csv,.json,text/csv,application/json"
-                    onChange={handleFileChange}
-                    className="hidden"
-                  />
+                  {isOwner && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        className="inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium rounded-md border border-sky-200/[0.14] bg-[#0E1525] text-slate-200 hover:bg-[#141E33] transition-colors cursor-pointer whitespace-nowrap min-h-[40px]"
+                      >
+                        <Upload className="w-4 h-4" aria-hidden="true" />
+                        Importar CSV / JSON
+                      </button>
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept=".csv,.json,text/csv,application/json"
+                        onChange={handleFileChange}
+                        className="hidden"
+                      />
+                    </>
+                  )}
 
                   {isImportMode && (
                     <button
@@ -461,13 +464,16 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
                     </button>
                   )}
 
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('equipo')}
-                    className="inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold rounded-md bg-[#38BDF8] text-[#06101B] hover:bg-[#7DD3FC] transition-colors cursor-pointer whitespace-nowrap min-h-[40px]"
-                  >
-                    Invitar staff
-                  </button>
+                  {canModerate && !isImportMode && (
+                    <button
+                      type="button"
+                      onClick={() => setCreateOpen(true)}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold rounded-md bg-[#38BDF8] text-[#06101B] hover:bg-[#7DD3FC] transition-colors cursor-pointer whitespace-nowrap min-h-[40px]"
+                    >
+                      <Plus className="w-4 h-4" aria-hidden="true" />
+                      Nueva sanción
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -823,7 +829,7 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
               </h1>
               <p className="text-sm text-slate-400 mt-1">
                 Sesión activa como <span className="font-mono text-white">{session.username}</span> ·{' '}
-                {isOwner ? 'Dueño principal' : 'Miembro del staff'}.
+                {roleLabel}.
               </p>
             </div>
 
@@ -919,94 +925,27 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
         )}
       </main>
 
-      {selectedRecord && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="detail-modal-title"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm"
-          onClick={() => setSelectedRecord(null)}
-        >
-          <div
-            className="w-full max-w-lg bg-[#0E1525] border border-sky-200/[0.14] rounded-lg p-6 sm:p-7 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-start justify-between gap-4 mb-6">
-              <div>
-                <p className="text-xs text-slate-400 font-mono tabular-nums mb-1">
-                  Sanción #{selectedRecord.id}
-                </p>
-                <h2
-                  id="detail-modal-title"
-                  className="font-display text-2xl font-bold text-white"
-                >
-                  {selectedRecord.name}
-                </h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSelectedRecord(null)}
-                aria-label="Cerrar detalle"
-                className="p-2 text-slate-400 hover:text-white cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
+      <CreatePunishmentModal
+        isOpen={createOpen}
+        token={session.token}
+        operatorName={session.username}
+        onUnauthorized={onUnauthorized}
+        onCreated={() => setRefreshTick((t) => t + 1)}
+        onClose={() => setCreateOpen(false)}
+      />
 
-            <dl className="grid grid-cols-2 gap-x-6 gap-y-5 text-sm border-y border-sky-200/[0.1] py-5 mb-5">
-              <div>
-                <dt className="text-xs text-slate-400 mb-1">Tipo</dt>
-                <dd className="text-white font-medium inline-flex items-center gap-1.5">
-                  <TypeIcon punishmentType={selectedRecord.punishmentType} />
-                  {formatPunishmentType(selectedRecord.punishmentType)}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs text-slate-400 mb-1">Estado</dt>
-                <dd className="text-white font-medium inline-flex items-center gap-1.5">
-                  <CheckCircle2 className="w-3.5 h-3.5 text-[#38BDF8]" aria-hidden="true" />
-                  {formatRemaining(selectedRecord.end, selectedRecord.active)}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs text-slate-400 mb-1">Staff responsable</dt>
-                <dd className="text-slate-200">{selectedRecord.operator}</dd>
-              </div>
-              <div>
-                <dt className="text-xs text-slate-400 mb-1">Duración</dt>
-                <dd className="text-slate-200 tabular-nums">
-                  {formatDuration(
-                    selectedRecord.start,
-                    selectedRecord.end,
-                    selectedRecord.punishmentType
-                  )}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs text-slate-400 mb-1">Aplicada</dt>
-                <dd className="font-mono text-xs text-slate-300 tabular-nums">
-                  {formatDateTime(selectedRecord.start)}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs text-slate-400 mb-1">Expira</dt>
-                <dd className="font-mono text-xs text-slate-300 tabular-nums">
-                  {selectedRecord.end === -1
-                    ? 'No expira'
-                    : formatDateTime(selectedRecord.end)}
-                </dd>
-              </div>
-            </dl>
-
-            <div>
-              <p className="text-xs text-slate-400 mb-1.5">Motivo registrado</p>
-              <p className="text-sm text-slate-200 leading-relaxed bg-[#070B14] border border-sky-200/[0.1] rounded-md p-4">
-                {selectedRecord.reason}
-              </p>
-            </div>
-          </div>
-        </div>
-      )}
+      <PunishmentDetailModal
+        record={selectedRecord}
+        token={session.token}
+        canModerate={canModerate}
+        isImportMode={isImportMode}
+        onUnauthorized={onUnauthorized}
+        onChanged={(updated) => {
+          if (updated) setSelectedRecord(updated);
+          setRefreshTick((t) => t + 1);
+        }}
+        onClose={() => setSelectedRecord(null)}
+      />
     </div>
   );
 }
