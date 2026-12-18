@@ -127,10 +127,14 @@ function normalizeImportedRow(raw: Record<string, unknown>, fallbackIdx: number)
       ? raw.active
       : safeEnd === -1 || safeEnd > Date.now();
 
+  const rawReason = String(raw.reason ?? raw.motivo ?? '').trim();
+  const cleanReason =
+    !rawReason || rawReason.toLowerCase() === 'none' ? 'Sin motivo' : rawReason;
+
   return {
     id: (raw.id as number | string) ?? fallbackIdx + 1,
     name: displayName,
-    reason: String(raw.reason ?? raw.motivo ?? 'Sin motivo especificado'),
+    reason: cleanReason,
     operator: String(raw.operator ?? raw.staff ?? 'Consola'),
     punishmentType: pType,
     start: safeStart,

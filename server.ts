@@ -312,10 +312,14 @@ function sanitizeRow(row: PunishmentRow): NormalizedPunishment {
   const startMs = safeTimestamp(row.start);
   const isActive = row.source === 'active' && (endMs === -1 || endMs > Date.now());
 
+  const rawReason = String(row.reason || '').trim();
+  const cleanReason =
+    !rawReason || rawReason.toLowerCase() === 'none' ? 'Sin motivo' : rawReason;
+
   return {
     id: row.id,
     name: displayName,
-    reason: String(row.reason || 'Sin motivo especificado'),
+    reason: cleanReason,
     operator: String(row.operator || 'Consola'),
     punishmentType: String(row.punishmentType || 'BAN').toUpperCase(),
     start: startMs,
@@ -653,11 +657,17 @@ async function startServer() {
     };
 
     const unionSql = `
-      SELECT id, name, reason, operator, punishmentType, start, end, 'active' AS source
-      FROM \`${activeTable}\`
+      SELECT p.id, p.name, p.reason, p.operator, p.punishmentType, p.start, p.end, 'active' AS source
+      FROM \`${activeTable}\` p
       UNION ALL
-      SELECT id, name, reason, operator, punishmentType, start, end, 'history' AS source
-      FROM \`${historyTable}\`
+      SELECT h.id, h.name, h.reason, h.operator, h.punishmentType, h.start, h.end, 'history' AS source
+      FROM \`${historyTable}\` h
+      WHERE NOT EXISTS (
+        SELECT 1 FROM \`${activeTable}\` p
+        WHERE p.name = h.name
+          AND p.punishmentType = h.punishmentType
+          AND p.start = h.start
+      )
     `;
 
     try {
