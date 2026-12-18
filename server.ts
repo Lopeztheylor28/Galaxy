@@ -9,6 +9,20 @@ import { createServer as createViteServer } from 'vite';
 type StatusFilter = 'all' | 'active' | 'history';
 type TypeFilter = 'all' | 'ban' | 'mute' | 'warning' | 'kick';
 type UserRole = 'owner' | 'senior' | 'staff';
+type AuditCategory = 'sanction' | 'edit' | 'unban' | 'team';
+
+interface AuditLogRow {
+  id: number | string;
+  created_at: number | string;
+  actor_username: string;
+  actor_role: string;
+  action: string;
+  category: string;
+  target_name: string;
+  target_id: string | null;
+  summary: string;
+  details_json: string | null;
+}
 
 interface PunishmentRow {
   id: number | string;
@@ -356,7 +370,83 @@ async function ensureStaffTables(db: mysql.Pool): Promise<void> {
     // Ignore if ALTER is unavailable
   }
 
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS \`panel_audit_logs\` (
+      \`id\` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+      \`created_at\` BIGINT NOT NULL,
+      \`actor_username\` VARCHAR(64) NOT NULL,
+      \`actor_role\` VARCHAR(16) NOT NULL,
+      \`action\` VARCHAR(40) NOT NULL,
+      \`category\` VARCHAR(24) NOT NULL,
+      \`target_name\` VARCHAR(64) NOT NULL,
+      \`target_id\` VARCHAR(64) NULL,
+      \`summary\` VARCHAR(255) NOT NULL,
+      \`details_json\` TEXT NULL,
+      PRIMARY KEY (\`id\`),
+      KEY \`idx_audit_created\` (\`created_at\`),
+      KEY \`idx_audit_actor\` (\`actor_username\`),
+      KEY \`idx_audit_category\` (\`category\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+
   staffSchemaReadyKey = poolKey;
+}
+
+function describePunishmentType(type: string): string {
+  switch (type.toUpperCase()) {
+    case 'BAN':
+      return 'Baneo permanente';
+    case 'TEMP_BAN':
+      return 'Baneo temporal';
+    case 'IP_BAN':
+      return 'Baneo IP permanente';
+    case 'TEMP_IP_BAN':
+      return 'Baneo IP temporal';
+    case 'MUTE':
+      return 'Mute permanente';
+    case 'TEMP_MUTE':
+      return 'Mute temporal';
+    case 'WARNING':
+      return 'Advertencia permanente';
+    case 'TEMP_WARNING':
+      return 'Advertencia temporal';
+    case 'KICK':
+      return 'Expulsión (Kick)';
+    default:
+      return type;
+  }
+}
+
+async function logAuditEvent(
+  executor: mysql.Pool | mysql.PoolConnection,
+  entry: {
+    actorUsername: string;
+    actorRole: UserRole;
+    action: string;
+    category: AuditCategory;
+    targetName: string;
+    targetId?: string | number | null;
+    summary: string;
+    details?: Record<string, string | number | boolean | null>;
+  }
+): Promise<void> {
+  const detailsJson = entry.details ? JSON.stringify(entry.details).slice(0, 4000) : null;
+  await executor.query(
+    `INSERT INTO \`panel_audit_logs\`
+       (created_at, actor_username, actor_role, action, category, target_name, target_id, summary, details_json)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      Date.now(),
+      entry.actorUsername.slice(0, 64),
+      entry.actorRole,
+      entry.action.slice(0, 40),
+      entry.category,
+      entry.targetName.slice(0, 64),
+      entry.targetId !== undefined && entry.targetId !== null ? String(entry.targetId).slice(0, 64) : null,
+      entry.summary.slice(0, 255),
+      detailsJson,
+    ]
+  );
 }
 
 async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): Promise<void> {
@@ -695,10 +785,23 @@ async function startServer() {
           [invite.id]
         );
 
+        const uid = Number((insertResult as mysql.ResultSetHeader).insertId);
+        await logAuditEvent(conn, {
+          actorUsername: rawUser,
+          actorRole: assignedRole,
+          action: 'auth.register',
+          category: 'team',
+          targetName: rawUser,
+          targetId: uid,
+          summary: `Se registró mediante enlace de invitación con rango ${assignedRole === 'senior' ? 'Encargado' : 'Staff'}`,
+          details: {
+            rango: assignedRole === 'senior' ? 'Encargado' : 'Staff',
+            invitacionId: invite.id,
+          },
+        });
+
         await conn.commit();
         clearAttempts(clientKey);
-
-        const uid = Number((insertResult as mysql.ResultSetHeader).insertId);
         const exp = Date.now() + TOKEN_TTL_MS;
         const token = signSessionToken({
           sub: rawUser,
@@ -1070,12 +1173,13 @@ async function startServer() {
       const now = Date.now();
       const expiresAt = now + expiresInHours * 3600 * 1000;
 
+      const inviteLabel = label || (targetRole === 'senior' ? 'Alto rango' : 'Invitación de staff');
       const [result] = await db.query(
         `INSERT INTO \`panel_invites\` (token_hash, label, target_role, created_by, created_at, expires_at, max_uses, uses_count, revoked)
          VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0)`,
         [
           tokenHash,
-          label || (targetRole === 'senior' ? 'Alto rango' : 'Invitación de staff'),
+          inviteLabel,
           targetRole,
           req.admin?.sub || 'owner',
           now,
@@ -1084,10 +1188,26 @@ async function startServer() {
         ]
       );
 
+      const inviteId = Number((result as mysql.ResultSetHeader).insertId);
+      await logAuditEvent(db, {
+        actorUsername: req.admin?.sub || 'owner',
+        actorRole: req.admin?.role || 'owner',
+        action: 'team.invite_create',
+        category: 'team',
+        targetName: inviteLabel,
+        targetId: inviteId,
+        summary: `Creó enlace de invitación para ${targetRole === 'senior' ? 'Encargado' : 'Staff'} (${maxUses} uso${maxUses === 1 ? '' : 's'})`,
+        details: {
+          rango: targetRole === 'senior' ? 'Encargado' : 'Staff',
+          expiraHoras: expiresInHours,
+          usosMaximos: maxUses,
+        },
+      });
+
       res.status(201).json({
-        id: Number((result as mysql.ResultSetHeader).insertId),
+        id: inviteId,
         token: rawToken,
-        label: label || (targetRole === 'senior' ? 'Alto rango' : 'Invitación de staff'),
+        label: inviteLabel,
         targetRole,
         expiresAt,
         maxUses,
@@ -1097,7 +1217,7 @@ async function startServer() {
     }
   });
 
-  app.delete('/api/team/invites/:id', requireAuth, requireOwner, async (req, res) => {
+  app.delete('/api/team/invites/:id', requireAuth, requireOwner, async (req: AuthedRequest, res) => {
     const db = getPool();
     const id = Number(req.params.id);
     if (!db || !Number.isInteger(id) || id <= 0) {
@@ -1107,14 +1227,28 @@ async function startServer() {
 
     try {
       await ensureStaffTables(db);
+      const [invRows] = await db.query(`SELECT label FROM \`panel_invites\` WHERE id = ? LIMIT 1`, [id]);
+      const invLabel =
+        Array.isArray(invRows) && invRows.length > 0
+          ? String((invRows[0] as { label?: string }).label || `Invitación #${id}`)
+          : `Invitación #${id}`;
       await db.query(`UPDATE \`panel_invites\` SET revoked = 1 WHERE id = ?`, [id]);
+      await logAuditEvent(db, {
+        actorUsername: req.admin?.sub || 'owner',
+        actorRole: req.admin?.role || 'owner',
+        action: 'team.invite_revoke',
+        category: 'team',
+        targetName: invLabel,
+        targetId: id,
+        summary: `Revocó enlace de invitación "${invLabel}"`,
+      });
       res.json({ ok: true });
     } catch {
       res.status(500).json({ error: 'No se pudo revocar la invitación.' });
     }
   });
 
-  app.patch('/api/team/users/:id', requireAuth, requireOwner, async (req, res) => {
+  app.patch('/api/team/users/:id', requireAuth, requireOwner, async (req: AuthedRequest, res) => {
     const db = getPool();
     const id = Number(req.params.id);
     if (!db || !Number.isInteger(id) || id <= 0) {
@@ -1141,14 +1275,65 @@ async function startServer() {
 
     try {
       await ensureStaffTables(db);
+      const [uRows] = await db.query(
+        `SELECT username, role, active FROM \`panel_users\` WHERE id = ? LIMIT 1`,
+        [id]
+      );
+      const prevUser = Array.isArray(uRows)
+        ? (uRows[0] as { username: string; role: string; active: number } | undefined)
+        : undefined;
+      if (!prevUser) {
+        res.status(404).json({ error: 'Usuario no encontrado.' });
+        return;
+      }
+
       await db.query(`UPDATE \`panel_users\` SET ${sets.join(', ')} WHERE id = ?`, [...params, id]);
+
+      const changes: string[] = [];
+      if (typeof req.body?.active === 'boolean' && (req.body.active ? 1 : 0) !== Number(prevUser.active)) {
+        changes.push(req.body.active ? 'reactivó la cuenta' : 'suspendió la cuenta');
+      }
+      if ((req.body?.role === 'senior' || req.body?.role === 'staff') && req.body.role !== prevUser.role) {
+        changes.push(
+          `cambió el rango a ${req.body.role === 'senior' ? 'Encargado' : 'Staff'}`
+        );
+      }
+
+      await logAuditEvent(db, {
+        actorUsername: req.admin?.sub || 'owner',
+        actorRole: req.admin?.role || 'owner',
+        action: 'team.user_update',
+        category: 'team',
+        targetName: prevUser.username,
+        targetId: id,
+        summary: changes.length > 0 ? `Actualizó a ${prevUser.username}: ${changes.join(' y ')}` : `Actualizó la cuenta de ${prevUser.username}`,
+        details: {
+          rangoAnterior: prevUser.role === 'senior' ? 'Encargado' : 'Staff',
+          rangoNuevo:
+            req.body?.role === 'senior'
+              ? 'Encargado'
+              : req.body?.role === 'staff'
+                ? 'Staff'
+                : prevUser.role === 'senior'
+                  ? 'Encargado'
+                  : 'Staff',
+          estadoNuevo:
+            typeof req.body?.active === 'boolean'
+              ? req.body.active
+                ? 'Activa'
+                : 'Suspendida'
+              : Number(prevUser.active) === 1
+                ? 'Activa'
+                : 'Suspendida',
+        },
+      });
       res.json({ ok: true });
     } catch {
       res.status(500).json({ error: 'No se pudo actualizar el usuario.' });
     }
   });
 
-  app.delete('/api/team/users/:id', requireAuth, requireOwner, async (req, res) => {
+  app.delete('/api/team/users/:id', requireAuth, requireOwner, async (req: AuthedRequest, res) => {
     const db = getPool();
     const id = Number(req.params.id);
     if (!db || !Number.isInteger(id) || id <= 0) {
@@ -1158,7 +1343,28 @@ async function startServer() {
 
     try {
       await ensureStaffTables(db);
+      const [uRows] = await db.query(
+        `SELECT username, role FROM \`panel_users\` WHERE id = ? LIMIT 1`,
+        [id]
+      );
+      const prevUser = Array.isArray(uRows)
+        ? (uRows[0] as { username: string; role: string } | undefined)
+        : undefined;
       await db.query(`DELETE FROM \`panel_users\` WHERE id = ?`, [id]);
+      if (prevUser) {
+        await logAuditEvent(db, {
+          actorUsername: req.admin?.sub || 'owner',
+          actorRole: req.admin?.role || 'owner',
+          action: 'team.user_delete',
+          category: 'team',
+          targetName: prevUser.username,
+          targetId: id,
+          summary: `Eliminó la cuenta de ${prevUser.username} (${prevUser.role === 'senior' ? 'Encargado' : 'Staff'})`,
+          details: {
+            rango: prevUser.role === 'senior' ? 'Encargado' : 'Staff',
+          },
+        });
+      }
       res.json({ ok: true });
     } catch {
       res.status(500).json({ error: 'No se pudo eliminar el usuario.' });
@@ -1393,6 +1599,7 @@ async function startServer() {
     const { activeTable, historyTable } = getTableNames();
 
     try {
+      await ensureStaffTables(db);
       // Reuse existing player UUID from AdvancedBan tables when available
       let uuid = computeOfflineUuid(rawName);
       const [uuidRows] = await db.query(
@@ -1441,6 +1648,28 @@ async function startServer() {
           createdId = Number((insertHistory as mysql.ResultSetHeader).insertId);
         }
 
+        const cleanReason = rawReason || 'Sin motivo';
+        const durationLabel = isInstantKick
+          ? 'Instantánea'
+          : durationMs === -1
+            ? 'Permanente'
+            : calculation;
+
+        await logAuditEvent(conn, {
+          actorUsername: operator,
+          actorRole: req.admin?.role || 'senior',
+          action: 'punishment.create',
+          category: 'sanction',
+          targetName: rawName,
+          targetId: createdId,
+          summary: `${describePunishmentType(punishmentType)} (${durationLabel}) — ${cleanReason}`,
+          details: {
+            tipo: punishmentType,
+            duracion: durationLabel,
+            motivo: cleanReason,
+          },
+        });
+
         await conn.commit();
 
         res.status(201).json({
@@ -1471,7 +1700,7 @@ async function startServer() {
   });
 
   // Owner & senior (Encargado) only: Update duration (temp <-> permanent) or reason of an active punishment
-  app.patch('/api/punishments/:id', requireAuth, requireModerator, async (req, res) => {
+  app.patch('/api/punishments/:id', requireAuth, requireModerator, async (req: AuthedRequest, res) => {
     const db = getPool();
     const id = Number(req.params.id);
     if (!db || !Number.isInteger(id) || id <= 0) {
@@ -1482,6 +1711,7 @@ async function startServer() {
     const { activeTable, historyTable } = getTableNames();
 
     try {
+      await ensureStaffTables(db);
       const [rows] = await db.query(
         `SELECT id, name, reason, operator, punishmentType, start, end, calculation
          FROM \`${activeTable}\`
@@ -1496,13 +1726,19 @@ async function startServer() {
         return;
       }
 
+      const prevType = String(existing.punishmentType || 'BAN').toUpperCase();
+      const prevReasonRaw = String(existing.reason || '').trim();
+      const prevReasonClean = !prevReasonRaw || prevReasonRaw.toLowerCase() === 'none' ? 'Sin motivo' : prevReasonRaw;
+      const prevDuration = safeTimestamp(existing.end) === -1 ? 'Permanente' : String(existing.calculation || 'Temporal');
+
       const nextReason =
         typeof req.body?.reason === 'string'
           ? req.body.reason.trim().slice(0, 200) || 'none'
           : String(existing.reason || 'none');
+      const nextReasonClean = nextReason.toLowerCase() === 'none' ? 'Sin motivo' : nextReason;
 
       let nextEnd = safeTimestamp(existing.end);
-      let nextType = String(existing.punishmentType || 'BAN').toUpperCase();
+      let nextType = prevType;
       let nextCalc = String(existing.calculation || 'none');
 
       if (req.body?.durationMs !== undefined) {
@@ -1520,6 +1756,8 @@ async function startServer() {
           nextType = durationMs === -1 ? 'IP_BAN' : 'TEMP_IP_BAN';
         }
       }
+
+      const nextDuration = nextEnd === -1 ? 'Permanente' : nextCalc === 'none' ? 'Temporal' : nextCalc;
 
       const conn = await db.getConnection();
       try {
@@ -1543,9 +1781,27 @@ async function startServer() {
             nextCalc,
             existing.name,
             safeTimestamp(existing.start),
-            String(existing.punishmentType || '').toUpperCase(),
+            prevType,
           ]
         );
+
+        await logAuditEvent(conn, {
+          actorUsername: req.admin?.sub || 'ADMIN',
+          actorRole: req.admin?.role || 'senior',
+          action: 'punishment.update',
+          category: 'edit',
+          targetName: String(existing.name || 'Desconocido'),
+          targetId: id,
+          summary: `Editó ${describePunishmentType(nextType)}: ${prevDuration} → ${nextDuration} · ${nextReasonClean}`,
+          details: {
+            tipoAnterior: prevType,
+            tipoNuevo: nextType,
+            duracionAnterior: prevDuration,
+            duracionNueva: nextDuration,
+            motivoAnterior: prevReasonClean,
+            motivoNuevo: nextReasonClean,
+          },
+        });
 
         await conn.commit();
       } catch (err) {
@@ -1585,24 +1841,61 @@ async function startServer() {
     const { activeTable, historyTable } = getTableNames();
 
     try {
+      await ensureStaffTables(db);
+
       if (scope === 'history') {
         const isOwner = req.admin?.role === 'owner';
-        const [result] = await db.query(
-          isOwner
-            ? `DELETE FROM \`${historyTable}\` WHERE id = ?`
-            : `DELETE FROM \`${historyTable}\` WHERE id = ? AND UPPER(punishmentType) = 'KICK'`,
-          [id]
-        );
-        if ((result as mysql.ResultSetHeader).affectedRows === 0) {
-          res.status(404).json({ error: 'Registro no encontrado en el historial o no permitido.' });
-          return;
+        const conn = await db.getConnection();
+        try {
+          await conn.beginTransaction();
+          const [histRows] = await conn.query(
+            `SELECT id, name, punishmentType, reason FROM \`${historyTable}\` WHERE id = ? LIMIT 1`,
+            [id]
+          );
+          const histExisting = Array.isArray(histRows)
+            ? (histRows[0] as PunishmentRow | undefined)
+            : undefined;
+          if (!histExisting || (!isOwner && String(histExisting.punishmentType || '').toUpperCase() !== 'KICK')) {
+            await conn.rollback();
+            res.status(404).json({ error: 'Registro no encontrado en el historial o no permitido.' });
+            return;
+          }
+
+          await conn.query(`DELETE FROM \`${historyTable}\` WHERE id = ?`, [id]);
+
+          const histType = String(histExisting.punishmentType || '').toUpperCase();
+          const histReason = String(histExisting.reason || '').trim();
+          const histReasonClean = !histReason || histReason.toLowerCase() === 'none' ? 'Sin motivo' : histReason;
+          await logAuditEvent(conn, {
+            actorUsername: req.admin?.sub || 'ADMIN',
+            actorRole: req.admin?.role || 'senior',
+            action: histType === 'KICK' ? 'punishment.delete_kick' : 'punishment.delete_history',
+            category: 'unban',
+            targetName: String(histExisting.name || 'Desconocido'),
+            targetId: id,
+            summary:
+              histType === 'KICK'
+                ? `Eliminó expulsión (kick) del historial — ${histReasonClean}`
+                : `Eliminó ${describePunishmentType(histType)} del historial — ${histReasonClean}`,
+            details: {
+              tipo: histType,
+              motivo: histReasonClean,
+            },
+          });
+
+          await conn.commit();
+        } catch (err) {
+          await conn.rollback();
+          throw err;
+        } finally {
+          conn.release();
         }
         res.json({ ok: true, message: 'Registro eliminado del historial.' });
         return;
       }
 
       const [rows] = await db.query(
-        `SELECT id, name, punishmentType, start FROM \`${activeTable}\` WHERE id = ? LIMIT 1`,
+        `SELECT id, name, punishmentType, reason, operator, start FROM \`${activeTable}\` WHERE id = ? LIMIT 1`,
         [id]
       );
       const existing = Array.isArray(rows) ? (rows[0] as PunishmentRow | undefined) : undefined;
@@ -1610,6 +1903,15 @@ async function startServer() {
         res.status(404).json({ error: 'La sanción ya no está activa.' });
         return;
       }
+
+      const pType = String(existing.punishmentType || '').toUpperCase();
+      const rawReason = String(existing.reason || '').trim();
+      const cleanReason = !rawReason || rawReason.toLowerCase() === 'none' ? 'Sin motivo' : rawReason;
+      const actionVerb = pType.includes('MUTE')
+        ? 'Quitó mute'
+        : pType.includes('WARN')
+          ? 'Quitó advertencia'
+          : 'Desbaneó';
 
       const conn = await db.getConnection();
       try {
@@ -1623,9 +1925,23 @@ async function startServer() {
             Date.now(),
             existing.name,
             safeTimestamp(existing.start),
-            String(existing.punishmentType || '').toUpperCase(),
+            pType,
           ]
         );
+        await logAuditEvent(conn, {
+          actorUsername: req.admin?.sub || 'ADMIN',
+          actorRole: req.admin?.role || 'senior',
+          action: 'punishment.lift',
+          category: 'unban',
+          targetName: String(existing.name || 'Desconocido'),
+          targetId: id,
+          summary: `${actionVerb} (era ${describePunishmentType(pType)}) — ${cleanReason}`,
+          details: {
+            tipo: pType,
+            aplicadaPor: String(existing.operator || 'Consola'),
+            motivoOriginal: cleanReason,
+          },
+        });
         await conn.commit();
       } catch (err) {
         await conn.rollback();
@@ -1638,6 +1954,146 @@ async function startServer() {
     } catch {
       res.status(503).json({
         error: 'No se pudo retirar la sanción en MySQL.',
+      });
+    }
+  });
+
+  // Owner-only: Read-only Audit Log query
+  app.get('/api/audit-logs', requireAuth, requireOwner, async (req, res) => {
+    const db = getPool();
+    if (!db) {
+      res.json({
+        configured: false,
+        connected: false,
+        message: 'Configura MySQL para consultar el registro de auditoría.',
+        items: [],
+        total: 0,
+        page: 1,
+        limit: 20,
+        counts: { total: 0, sanctions: 0, edits: 0, unbans: 0, team: 0 },
+      });
+      return;
+    }
+
+    const rawQ = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 64) : '';
+    const rawCategory = typeof req.query.category === 'string' ? req.query.category : 'all';
+    const rawRole = typeof req.query.role === 'string' ? req.query.role : 'all';
+    const rawPage = Number(req.query.page);
+    const rawLimit = Number(req.query.limit);
+    const page = Number.isFinite(rawPage) && rawPage >= 1 ? Math.min(Math.floor(rawPage), 1000) : 1;
+    const limit =
+      Number.isFinite(rawLimit) && rawLimit >= 5 ? Math.min(Math.floor(rawLimit), 50) : 20;
+    const offset = (page - 1) * limit;
+
+    const clauses: string[] = [];
+    const params: Array<string | number> = [];
+
+    if (rawCategory === 'sanction' || rawCategory === 'edit' || rawCategory === 'unban' || rawCategory === 'team') {
+      clauses.push('category = ?');
+      params.push(rawCategory);
+    }
+    if (rawRole === 'owner' || rawRole === 'senior' || rawRole === 'staff') {
+      clauses.push('actor_role = ?');
+      params.push(rawRole);
+    }
+    if (rawQ) {
+      const pattern = `%${escapeLike(rawQ)}%`;
+      clauses.push(
+        `(actor_username LIKE ? ESCAPE '\\\\' OR target_name LIKE ? ESCAPE '\\\\' OR summary LIKE ? ESCAPE '\\\\')`
+      );
+      params.push(pattern, pattern, pattern);
+    }
+
+    const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+
+    try {
+      await ensureStaffTables(db);
+
+      const [rowsResult] = await db.query(
+        `SELECT id, created_at, actor_username, actor_role, action, category, target_name, target_id, summary, details_json
+         FROM \`panel_audit_logs\`
+         ${whereSql}
+         ORDER BY created_at DESC, id DESC
+         LIMIT ? OFFSET ?`,
+        [...params, limit, offset]
+      );
+
+      const [countResult] = await db.query(
+        `SELECT COUNT(*) AS total FROM \`panel_audit_logs\` ${whereSql}`,
+        params
+      );
+
+      const [statsResult] = await db.query(
+        `SELECT
+           COUNT(*) AS total,
+           SUM(CASE WHEN category = 'sanction' THEN 1 ELSE 0 END) AS sanctions,
+           SUM(CASE WHEN category = 'edit' THEN 1 ELSE 0 END) AS edits,
+           SUM(CASE WHEN category = 'unban' THEN 1 ELSE 0 END) AS unbans,
+           SUM(CASE WHEN category = 'team' THEN 1 ELSE 0 END) AS team
+         FROM \`panel_audit_logs\``
+      );
+
+      const rawRows = Array.isArray(rowsResult) ? (rowsResult as AuditLogRow[]) : [];
+      const totalRow = Array.isArray(countResult) ? (countResult[0] as { total?: number }) : undefined;
+      const statsRow = Array.isArray(statsResult)
+        ? (statsResult[0] as Record<string, number | string | null>)
+        : undefined;
+
+      res.json({
+        configured: true,
+        connected: true,
+        message: 'Registro de auditoría cargado.',
+        items: rawRows.map((row) => {
+          let details: Record<string, string | number | boolean | null> | null = null;
+          if (row.details_json) {
+            try {
+              const parsed = JSON.parse(row.details_json);
+              if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                details = parsed as Record<string, string | number | boolean | null>;
+              }
+            } catch {
+              details = null;
+            }
+          }
+          return {
+            id: row.id,
+            createdAt: Number(row.created_at),
+            actorUsername: row.actor_username,
+            actorRole:
+              row.actor_role === 'owner'
+                ? 'owner'
+                : row.actor_role === 'senior'
+                  ? 'senior'
+                  : 'staff',
+            action: row.action,
+            category: row.category,
+            targetName: row.target_name,
+            targetId: row.target_id,
+            summary: row.summary,
+            details,
+          };
+        }),
+        total: Number(totalRow?.total || 0),
+        page,
+        limit,
+        counts: {
+          total: Number(statsRow?.total || 0),
+          sanctions: Number(statsRow?.sanctions || 0),
+          edits: Number(statsRow?.edits || 0),
+          unbans: Number(statsRow?.unbans || 0),
+          team: Number(statsRow?.team || 0),
+        },
+      });
+    } catch {
+      res.status(503).json({
+        configured: true,
+        connected: false,
+        message: 'No se pudo consultar el registro de auditoría en MySQL.',
+        items: [],
+        total: 0,
+        page: 1,
+        limit: 20,
+        counts: { total: 0, sanctions: 0, edits: 0, unbans: 0, team: 0 },
       });
     }
   });

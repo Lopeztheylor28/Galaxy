@@ -32,10 +32,11 @@ import {
   type PunishmentTypeFilter,
 } from '../utils/punishments';
 import type { AuthSession } from './LoginScreen';
+import { AuditLogTab } from './AuditLogTab';
 import { CreatePunishmentModal, PunishmentDetailModal } from './PunishmentModals';
 import { TeamTab } from './TeamTab';
 
-type PanelTab = 'sanciones' | 'equipo' | 'conexion' | 'cuenta';
+type PanelTab = 'sanciones' | 'auditoria' | 'equipo' | 'conexion' | 'cuenta';
 
 interface SanctionsPanelProps {
   session: AuthSession;
@@ -146,6 +147,7 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
   const navTabs: Array<{ id: PanelTab; label: string }> = isOwner
     ? [
         { id: 'sanciones', label: 'Sanciones' },
+        { id: 'auditoria', label: 'Auditoría' },
         { id: 'equipo', label: 'Equipo' },
         { id: 'conexion', label: 'AdvancedBan' },
         { id: 'cuenta', label: 'Cuenta' },
@@ -723,6 +725,10 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
               )}
             </div>
           </>
+        )}
+
+        {activeTab === 'auditoria' && isOwner && (
+          <AuditLogTab token={session.token} onUnauthorized={onUnauthorized} />
         )}
 
         {activeTab === 'equipo' && isOwner && (

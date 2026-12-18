@@ -248,3 +248,91 @@ export function exportPunishmentsCsv(records: PunishmentRecord[]): void {
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
 }
+
+export type AuditCategoryFilter = 'all' | 'sanction' | 'edit' | 'unban' | 'team';
+export type AuditRoleFilter = 'all' | 'owner' | 'senior';
+
+export interface AuditLogRecord {
+  id: number | string;
+  createdAt: number;
+  actorUsername: string;
+  actorRole: 'owner' | 'senior' | 'staff';
+  action: string;
+  category: 'sanction' | 'edit' | 'unban' | 'team';
+  targetName: string;
+  targetId: string | null;
+  summary: string;
+  details: Record<string, string | number | boolean | null> | null;
+}
+
+export interface AuditLogCounts {
+  total: number;
+  sanctions: number;
+  edits: number;
+  unbans: number;
+  team: number;
+}
+
+export function formatAuditAction(action: string): string {
+  switch (action) {
+    case 'punishment.create':
+      return 'Nueva sanción';
+    case 'punishment.update':
+      return 'Sanción editada';
+    case 'punishment.lift':
+      return 'Sanción retirada';
+    case 'punishment.delete_kick':
+      return 'Kick eliminado';
+    case 'punishment.delete_history':
+      return 'Historial eliminado';
+    case 'team.invite_create':
+      return 'Invitación creada';
+    case 'team.invite_revoke':
+      return 'Invitación revocada';
+    case 'team.user_update':
+      return 'Cuenta actualizada';
+    case 'team.user_delete':
+      return 'Cuenta eliminada';
+    case 'auth.register':
+      return 'Registro de cuenta';
+    default:
+      return action;
+  }
+}
+
+export function formatRoleLabel(role: 'owner' | 'senior' | 'staff'): string {
+  if (role === 'owner') return 'Dueño';
+  if (role === 'senior') return 'Encargado';
+  return 'Staff';
+}
+
+export function exportAuditLogsCsv(records: AuditLogRecord[]): void {
+  const header = ['id', 'fecha', 'administrador', 'rango', 'accion', 'objetivo', 'detalle'];
+  const lines = [
+    header.join(','),
+    ...records.map((r) =>
+      [
+        r.id,
+        formatDateTime(r.createdAt),
+        r.actorUsername,
+        formatRoleLabel(r.actorRole),
+        formatAuditAction(r.action),
+        r.targetName,
+        r.summary,
+      ]
+        .map(escapeCsvCell)
+        .join(',')
+    ),
+  ];
+
+  const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'galaxy-network-auditoria.csv';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
