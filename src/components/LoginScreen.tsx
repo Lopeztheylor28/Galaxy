@@ -1,11 +1,12 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Eye, EyeOff, Loader2, Lock } from 'lucide-react';
+import { Eye, EyeOff, Loader2, Lock, UserPlus } from 'lucide-react';
 import { MediaImage } from './MediaImage';
 
 export interface AuthSession {
   token: string;
   username: string;
-  source: 'env' | 'setup';
+  role: 'owner' | 'staff';
+  source: 'env' | 'setup' | 'db';
 }
 
 interface LoginScreenProps {
@@ -14,10 +15,25 @@ interface LoginScreenProps {
 }
 
 const GATE_IMAGE = '/src/assets/images/hero_galaxy_spawn_1797615834464.jpg';
+const GALAXY_LOGO = '/assets/aistudio/galaxy_transparent_e62c33fd.webp';
+
+function clearInviteFromUrl() {
+  try {
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('invite')) {
+      url.searchParams.delete('invite');
+      window.history.replaceState(null, '', url.pathname + (url.search ? url.search : ''));
+    }
+  } catch {
+    // Ignore URL mutation errors
+  }
+}
 
 export function LoginScreen({ initialNotice = '', onAuthenticated }: LoginScreenProps) {
   const [checkingState, setCheckingState] = useState(true);
-  const [needsSetup, setNeedsSetup] = useState(false);
+  const [mode, setMode] = useState<'login' | 'setup' | 'register'>('login');
+  const [inviteToken, setInviteToken] = useState('');
+  const [inviteLabel, setInviteLabel] = useState('');
 
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -26,16 +42,48 @@ export function LoginScreen({ initialNotice = '', onAuthenticated }: LoginScreen
 
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [infoNotice, setInfoNotice] = useState(initialNotice);
+
+  useEffect(() => {
+    setInfoNotice(initialNotice);
+  }, [initialNotice]);
 
   useEffect(() => {
     let cancelled = false;
     const loadState = async () => {
       try {
+        const params = new URLSearchParams(window.location.search);
+        const rawInvite = (params.get('invite') || '').trim();
+
+        if (rawInvite) {
+          const invRes = await fetch(
+            `/api/auth/invite?token=${encodeURIComponent(rawInvite)}`
+          );
+          const invData = (await invRes.json()) as {
+            valid?: boolean;
+            label?: string;
+            error?: string;
+          };
+
+          if (cancelled) return;
+          if (invRes.ok && invData.valid) {
+            setInviteToken(rawInvite);
+            setInviteLabel(invData.label || 'Equipo de Galaxy Network');
+            setMode('register');
+            return;
+          }
+
+          clearInviteFromUrl();
+          setInfoNotice(
+            invData.error ||
+              'Este enlace de invitación ya fue usado o expiró. Inicia sesión con tu cuenta.'
+          );
+        }
+
         const res = await fetch('/api/auth/state');
         const data = (await res.json()) as { needsSetup?: boolean };
-        if (!cancelled) {
-          setNeedsSetup(Boolean(data.needsSetup));
-        }
+        if (cancelled) return;
+        setMode(data.needsSetup ? 'setup' : 'login');
       } catch {
         if (!cancelled) {
           setErrorMsg('No se pudo verificar el estado de acceso. Reintenta en unos segundos.');
@@ -50,6 +98,8 @@ export function LoginScreen({ initialNotice = '', onAuthenticated }: LoginScreen
     };
   }, []);
 
+  const isRegistration = mode === 'setup' || mode === 'register';
+
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setErrorMsg('');
@@ -60,7 +110,7 @@ export function LoginScreen({ initialNotice = '', onAuthenticated }: LoginScreen
       return;
     }
 
-    if (needsSetup) {
+    if (isRegistration) {
       if (cleanUser.length < 3 || !/^[a-zA-Z0-9_.-]+$/.test(cleanUser)) {
         setErrorMsg('Usa un usuario de 3 a 32 caracteres (letras, números, punto o guiones).');
         return;
@@ -77,31 +127,53 @@ export function LoginScreen({ initialNotice = '', onAuthenticated }: LoginScreen
 
     setSubmitting(true);
     try {
-      const endpoint = needsSetup ? '/api/auth/setup' : '/api/auth/login';
+      const endpoint =
+        mode === 'register'
+          ? '/api/auth/register'
+          : mode === 'setup'
+            ? '/api/auth/setup'
+            : '/api/auth/login';
+
+      const payload =
+        mode === 'register'
+          ? { token: inviteToken, username: cleanUser, password }
+          : { username: cleanUser, password };
+
       const res = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: cleanUser, password }),
+        body: JSON.stringify(payload),
       });
+
       const data = (await res.json()) as {
         token?: string;
         username?: string;
-        source?: 'env' | 'setup';
+        role?: 'owner' | 'staff';
+        source?: 'env' | 'setup' | 'db';
         error?: string;
       };
 
       if (!res.ok || !data.token || !data.username) {
-        setErrorMsg(data.error || 'No se pudo iniciar sesión.');
-        if (res.status === 409) {
-          setNeedsSetup(false);
+        setErrorMsg(data.error || 'No se pudo completar el acceso.');
+        if (res.status === 410 && mode === 'register') {
+          clearInviteFromUrl();
+          setMode('login');
+          setInviteToken('');
+        } else if (res.status === 409 && mode === 'setup') {
+          setMode('login');
         }
         return;
+      }
+
+      if (mode === 'register') {
+        clearInviteFromUrl();
       }
 
       onAuthenticated({
         token: data.token,
         username: data.username,
-        source: data.source || (needsSetup ? 'setup' : 'env'),
+        role: data.role || (mode === 'register' ? 'staff' : 'owner'),
+        source: data.source || (mode === 'register' ? 'db' : mode === 'setup' ? 'setup' : 'env'),
       });
     } catch {
       setErrorMsg('Error de conexión con el servidor.');
@@ -111,8 +183,8 @@ export function LoginScreen({ initialNotice = '', onAuthenticated }: LoginScreen
   };
 
   return (
-    <div className="min-h-screen bg-[#090C12] grid grid-cols-1 lg:grid-cols-12">
-      <div className="hidden lg:block lg:col-span-6 relative overflow-hidden border-r border-white/[0.08]">
+    <div className="min-h-screen bg-[#070B14] grid grid-cols-1 lg:grid-cols-12">
+      <div className="hidden lg:block lg:col-span-6 relative overflow-hidden border-r border-sky-200/[0.1]">
         <MediaImage
           src={GATE_IMAGE}
           alt="Ciudadela nocturna de Galaxy Network"
@@ -122,64 +194,86 @@ export function LoginScreen({ initialNotice = '', onAuthenticated }: LoginScreen
         />
         <div
           aria-hidden="true"
-          className="absolute inset-0 bg-gradient-to-t from-[#090C12] via-[#090C12]/65 to-[#090C12]/35"
+          className="absolute inset-0 bg-gradient-to-t from-[#070B14] via-[#070B14]/70 to-[#070B14]/40"
         />
         <div className="relative z-10 h-full flex flex-col justify-between p-12">
-          <p className="font-display text-xl font-bold tracking-tight text-[#F4F7FB]">
-            Galaxy Network
+          <p className="font-display text-lg font-bold tracking-tight text-white">
+            Galaxy <span className="text-[#38BDF8]">Network</span>
           </p>
-          <div className="max-w-md">
-            <p className="text-sm text-[#F8D591] font-medium mb-3">
-              Acceso privado · Solo enlace directo
+
+          <div className="flex flex-col items-center text-center my-auto py-8">
+            <img
+              src={GALAXY_LOGO}
+              alt="Galaxy Network"
+              className="w-60 xl:w-72 h-auto object-contain drop-shadow-[0_12px_32px_rgba(14,165,233,0.35)] mb-6"
+            />
+            <p className="text-sm text-[#7DD3FC] font-medium mb-2">
+              Acceso privado · Solo equipo autorizado
             </p>
-            <h1 className="font-display text-4xl font-bold leading-tight text-[#F8FAFC] mb-4">
+            <h1 className="font-display text-3xl xl:text-4xl font-bold leading-tight text-white mb-3">
               Panel de sanciones
             </h1>
-            <p className="text-base text-slate-300 leading-relaxed">
-              Consulta baneos, mutes, advertencias e historial de AdvancedBan desde un entorno restringido exclusivamente para administradores.
+            <p className="text-sm xl:text-base text-slate-300 leading-relaxed max-w-md">
+              Consulta baneos, mutes, advertencias e historial de AdvancedBan en tiempo real desde un entorno privado para el staff.
             </p>
           </div>
+
+          <div />
         </div>
       </div>
 
       <div className="lg:col-span-6 flex items-center justify-center px-5 py-12 sm:px-10">
         <div className="w-full max-w-md">
-          <div className="lg:hidden mb-8">
-            <p className="font-display text-xl font-bold tracking-tight text-[#F4F7FB]">
-              Galaxy Network
-            </p>
-            <p className="text-sm text-slate-400 mt-1">Panel privado de sanciones</p>
+          <div className="lg:hidden flex flex-col items-center text-center mb-8">
+            <img
+              src={GALAXY_LOGO}
+              alt="Logo de Galaxy Network"
+              className="w-36 h-auto object-contain drop-shadow-[0_8px_24px_rgba(14,165,233,0.3)] mb-2"
+            />
+            <p className="text-sm text-slate-400">Panel privado de sanciones</p>
           </div>
 
-          <div className="bg-[#101520] border border-white/[0.1] rounded-lg p-7 sm:p-8">
-            <div className="flex items-center gap-2.5 text-[#F8D591] mb-3">
-              <Lock className="w-4 h-4" aria-hidden="true" />
+          <div className="bg-[#0E1525] border border-sky-200/[0.12] rounded-lg p-7 sm:p-8">
+            <div className="flex items-center gap-2.5 text-[#7DD3FC] mb-3">
+              {mode === 'register' ? (
+                <UserPlus className="w-4 h-4" aria-hidden="true" />
+              ) : (
+                <Lock className="w-4 h-4" aria-hidden="true" />
+              )}
               <span className="text-xs font-semibold">
-                {needsSetup ? 'Configuración inicial' : 'Área restringida'}
+                {mode === 'register'
+                  ? `Invitación · ${inviteLabel}`
+                  : mode === 'setup'
+                    ? 'Configuración inicial'
+                    : 'Área restringida'}
               </span>
             </div>
 
-            <h2 className="font-display text-2xl font-bold text-[#F8FAFC] mb-2">
+            <h2 className="font-display text-2xl font-bold text-white mb-2">
               {checkingState
                 ? 'Verificando acceso...'
-                : needsSetup
-                  ? 'Crear cuenta de administrador'
-                  : 'Iniciar sesión'}
+                : mode === 'register'
+                  ? 'Crea tu cuenta de staff'
+                  : mode === 'setup'
+                    ? 'Crear cuenta de administrador'
+                    : 'Iniciar sesión'}
             </h2>
             <p className="text-sm text-slate-400 leading-relaxed mb-6">
-              {needsSetup
-                ? 'Aún no hay credenciales definidas. Crea el usuario y contraseña inicial para bloquear el panel. También puedes definir ADMIN_USERNAME y ADMIN_PASSWORD en Secrets.'
-                : 'Introduce tus credenciales de administrador para ver y filtrar las sanciones de AdvancedBan.'}
+              {mode === 'register'
+                ? 'Elige tu usuario y contraseña. La próxima vez que abras el enlace del panel entrarás directamente con Inicio de sesión.'
+                : mode === 'setup'
+                  ? 'Crea la cuenta inicial de dueño o configura ADMIN_USERNAME y ADMIN_PASSWORD en Railway.'
+                  : 'Introduce tu usuario y contraseña para entrar al registro de sanciones.'}
             </p>
 
-            {initialNotice && !errorMsg && (
-              <p className="mb-5 text-sm text-[#F8D591] bg-[#090C12] border border-[#E5A336]/30 rounded-md px-3.5 py-2.5">
-                {initialNotice}
+            {infoNotice && !errorMsg && (
+              <p className="mb-5 text-sm text-[#BAE6FD] bg-[#070B14] border border-[#38BDF8]/30 rounded-md px-3.5 py-2.5">
+                {infoNotice}
               </p>
             )}
 
             {checkingState ? (
-              <div className="py-10 flex items-center justify-center text-slate-400">
+              <div className="py-10 flex items-center justify-center text-[#38BDF8]">
                 <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
               </div>
             ) : (
@@ -198,8 +292,8 @@ export function LoginScreen({ initialNotice = '', onAuthenticated }: LoginScreen
                     autoComplete="username"
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
-                    placeholder={needsSetup ? 'admin_galaxy' : 'Tu usuario'}
-                    className="w-full px-3.5 py-2.5 text-sm bg-[#090C12] border border-white/[0.12] rounded-md text-[#F8FAFC] placeholder:text-slate-500 focus:border-[#E5A336] transition-colors"
+                    placeholder={isRegistration ? 'TuNickMC' : 'Tu usuario'}
+                    className="w-full px-3.5 py-2.5 text-sm bg-[#070B14] border border-sky-200/[0.14] rounded-md text-white placeholder:text-slate-500 focus:border-[#38BDF8] transition-colors"
                   />
                 </div>
 
@@ -215,17 +309,17 @@ export function LoginScreen({ initialNotice = '', onAuthenticated }: LoginScreen
                       id="admin-password"
                       name="password"
                       type={showPassword ? 'text' : 'password'}
-                      autoComplete={needsSetup ? 'new-password' : 'current-password'}
+                      autoComplete={isRegistration ? 'new-password' : 'current-password'}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      placeholder={needsSetup ? 'Mínimo 8 caracteres' : '••••••••'}
-                      className="w-full pl-3.5 pr-11 py-2.5 text-sm bg-[#090C12] border border-white/[0.12] rounded-md text-[#F8FAFC] placeholder:text-slate-500 focus:border-[#E5A336] transition-colors"
+                      placeholder={isRegistration ? 'Mínimo 8 caracteres' : '••••••••'}
+                      className="w-full pl-3.5 pr-11 py-2.5 text-sm bg-[#070B14] border border-sky-200/[0.14] rounded-md text-white placeholder:text-slate-500 focus:border-[#38BDF8] transition-colors"
                     />
                     <button
                       type="button"
                       onClick={() => setShowPassword((prev) => !prev)}
                       aria-label={showPassword ? 'Ocultar contraseña' : 'Ver contraseña'}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-slate-200 cursor-pointer"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-white cursor-pointer"
                     >
                       {showPassword ? (
                         <EyeOff className="w-4 h-4" aria-hidden="true" />
@@ -236,7 +330,7 @@ export function LoginScreen({ initialNotice = '', onAuthenticated }: LoginScreen
                   </div>
                 </div>
 
-                {needsSetup && (
+                {isRegistration && (
                   <div>
                     <label
                       htmlFor="admin-password-confirm"
@@ -252,7 +346,7 @@ export function LoginScreen({ initialNotice = '', onAuthenticated }: LoginScreen
                       value={confirmPassword}
                       onChange={(e) => setConfirmPassword(e.target.value)}
                       placeholder="Repite la contraseña"
-                      className="w-full px-3.5 py-2.5 text-sm bg-[#090C12] border border-white/[0.12] rounded-md text-[#F8FAFC] placeholder:text-slate-500 focus:border-[#E5A336] transition-colors"
+                      className="w-full px-3.5 py-2.5 text-sm bg-[#070B14] border border-sky-200/[0.14] rounded-md text-white placeholder:text-slate-500 focus:border-[#38BDF8] transition-colors"
                     />
                   </div>
                 )}
@@ -266,19 +360,36 @@ export function LoginScreen({ initialNotice = '', onAuthenticated }: LoginScreen
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold rounded-md bg-[#E5A336] text-[#090C12] hover:bg-[#F0B44D] disabled:opacity-60 transition-colors cursor-pointer min-h-[44px] mt-2"
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold rounded-md bg-[#38BDF8] text-[#06101B] hover:bg-[#7DD3FC] disabled:opacity-60 transition-colors cursor-pointer min-h-[44px] mt-2"
                 >
                   {submitting ? (
                     <>
                       <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-                      {needsSetup ? 'Guardando...' : 'Entrando...'}
+                      {isRegistration ? 'Creando cuenta...' : 'Entrando...'}
                     </>
-                  ) : needsSetup ? (
+                  ) : mode === 'register' ? (
+                    'Registrarme y entrar'
+                  ) : mode === 'setup' ? (
                     'Crear cuenta y entrar'
                   ) : (
                     'Entrar al panel'
                   )}
                 </button>
+
+                {mode === 'register' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearInviteFromUrl();
+                      setMode('login');
+                      setInviteToken('');
+                      setErrorMsg('');
+                    }}
+                    className="w-full text-center text-xs text-slate-400 hover:text-[#7DD3FC] pt-2 cursor-pointer"
+                  >
+                    ¿Ya tienes cuenta? Inicia sesión aquí
+                  </button>
+                )}
               </form>
             )}
           </div>

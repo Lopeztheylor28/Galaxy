@@ -5,19 +5,18 @@
   --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 
-  --color-obsidian-950: #090C12;
-  --color-obsidian-900: #101520;
-  --color-obsidian-850: #151C2B;
-  --color-obsidian-800: #1B2436;
-  --color-amber-solar: #E5A336;
-  --color-amber-hover: #F0B44D;
-  --color-amber-soft: #F8D591;
+  --color-galaxy-bg: #070B14;
+  --color-galaxy-surface: #0E1525;
+  --color-galaxy-surface-elevated: #141E33;
+  --color-galaxy-sky: #38BDF8;
+  --color-galaxy-sky-hover: #7DD3FC;
+  --color-galaxy-ice: #E0F2FE;
 }
 
 @layer base {
   html {
-    background-color: #090C12;
-    color: #E6EBF2;
+    background-color: #070B14;
+    color: #EDF3FA;
     font-family: var(--font-sans);
     letter-spacing: 0.008em;
   }
@@ -32,7 +31,7 @@
   input:focus-visible,
   select:focus-visible,
   textarea:focus-visible {
-    outline: 2px solid #E5A336;
+    outline: 2px solid #38BDF8;
     outline-offset: 2px;
   }
 

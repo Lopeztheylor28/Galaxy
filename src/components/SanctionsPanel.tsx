@@ -33,8 +33,9 @@ import {
   type PunishmentTypeFilter,
 } from '../utils/punishments';
 import type { AuthSession } from './LoginScreen';
+import { TeamTab } from './TeamTab';
 
-type PanelTab = 'sanciones' | 'conexion' | 'cuenta';
+type PanelTab = 'sanciones' | 'equipo' | 'conexion' | 'cuenta';
 
 interface SanctionsPanelProps {
   session: AuthSession;
@@ -74,7 +75,7 @@ MySQL:
 
 const ENV_GROUPS = [
   {
-    title: 'Conexión MySQL (AdvancedBan)',
+    title: 'Conexión MySQL (AdvancedBan y cuentas de staff)',
     vars: [
       'ADVANCEDBAN_DB_HOST',
       'ADVANCEDBAN_DB_PORT',
@@ -86,20 +87,21 @@ const ENV_GROUPS = [
     ],
   },
   {
-    title: 'Acceso de administrador (opcional si ya creaste cuenta)',
+    title: 'Cuenta de dueño principal',
     vars: ['ADMIN_USERNAME', 'ADMIN_PASSWORD'],
   },
 ];
 
 function TypeIcon({ punishmentType }: { punishmentType: string }) {
   const cat = getTypeCategory(punishmentType);
-  if (cat === 'mute') return <MicOff className="w-3.5 h-3.5 text-amber-300 shrink-0" aria-hidden="true" />;
-  if (cat === 'warning') return <AlertTriangle className="w-3.5 h-3.5 text-yellow-300 shrink-0" aria-hidden="true" />;
+  if (cat === 'mute') return <MicOff className="w-3.5 h-3.5 text-sky-300 shrink-0" aria-hidden="true" />;
+  if (cat === 'warning') return <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0" aria-hidden="true" />;
   if (cat === 'kick') return <LogOut className="w-3.5 h-3.5 text-slate-300 shrink-0" aria-hidden="true" />;
   return <Ban className="w-3.5 h-3.5 text-red-400 shrink-0" aria-hidden="true" />;
 }
 
 export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsPanelProps) {
+  const isOwner = session.role === 'owner';
   const [activeTab, setActiveTab] = useState<PanelTab>('sanciones');
   const [searchInput, setSearchInput] = useState('');
   const [query, setQuery] = useState('');
@@ -132,6 +134,18 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
   const [savingPassword, setSavingPassword] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const navTabs: Array<{ id: PanelTab; label: string }> = isOwner
+    ? [
+        { id: 'sanciones', label: 'Sanciones' },
+        { id: 'equipo', label: 'Equipo' },
+        { id: 'conexion', label: 'AdvancedBan' },
+        { id: 'cuenta', label: 'Cuenta' },
+      ]
+    : [
+        { id: 'sanciones', label: 'Sanciones' },
+        { id: 'cuenta', label: 'Cuenta' },
+      ];
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -171,7 +185,7 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
           headers: { Authorization: `Bearer ${session.token}` },
         });
         if (res.status === 401) {
-          onUnauthorized('Tu sesión ha expirado. Inicia sesión nuevamente.');
+          onUnauthorized('Tu sesión ha expirado o fue suspendida. Inicia sesión nuevamente.');
           return;
         }
         const data = (await res.json()) as ApiPunishmentsResponse;
@@ -319,9 +333,8 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
         },
         body: JSON.stringify({ currentPassword, newPassword }),
       });
-      if (res.status === 401 && res.headers.get('content-type')?.includes('json')) {
-        const errData = (await res.json()) as { error?: string };
-        setPasswordStatus({ ok: false, text: errData.error || 'Contraseña actual incorrecta.' });
+      if (res.status === 401) {
+        onUnauthorized('Tu sesión ha expirado. Inicia sesión nuevamente.');
         return;
       }
       const data = (await res.json()) as { ok?: boolean; message?: string; error?: string };
@@ -341,37 +354,36 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
   };
 
   return (
-    <div className="min-h-screen bg-[#090C12] text-[#E6EBF2] flex flex-col">
-      <header className="sticky top-0 z-30 bg-[#090C12]/95 backdrop-blur-md border-b border-white/[0.08]">
-        <div className="max-w-[1280px] mx-auto px-5 sm:px-8 h-16 flex items-center justify-between gap-6">
-          <div className="flex items-center gap-3 min-w-0">
-            <span className="font-display text-lg font-bold tracking-tight text-[#F4F7FB] whitespace-nowrap shrink-0">
-              Galaxy Network
+    <div className="min-h-screen bg-[#070B14] text-[#EDF3FA] flex flex-col">
+      <header className="sticky top-0 z-30 bg-[#070B14]/95 backdrop-blur-md border-b border-sky-200/[0.1]">
+        <div className="max-w-[1280px] mx-auto px-5 sm:px-8 h-16 flex items-center justify-between gap-4 sm:gap-6">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <img
+              src="/assets/aistudio/galaxy_transparent_e62c33fd.webp"
+              alt="Logo de Galaxy Network"
+              className="w-9 h-9 object-contain shrink-0 drop-shadow-[0_2px_10px_rgba(56,189,248,0.28)]"
+            />
+            <span className="font-display text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0">
+              Galaxy <span className="text-[#38BDF8]">Network</span>
             </span>
-            <span aria-hidden="true" className="text-slate-600 hidden sm:inline">
+            <span aria-hidden="true" className="text-slate-600 hidden md:inline">
               /
             </span>
-            <span className="text-sm text-slate-400 truncate hidden sm:inline">
-              Panel de sanciones
+            <span className="text-sm text-slate-400 truncate hidden md:inline">
+              Sanciones
             </span>
           </div>
 
-          <nav aria-label="Secciones del panel" className="flex items-center gap-1 sm:gap-2">
-            {(
-              [
-                { id: 'sanciones', label: 'Sanciones' },
-                { id: 'conexion', label: 'AdvancedBan' },
-                { id: 'cuenta', label: 'Cuenta' },
-              ] as const
-            ).map((tab) => (
+          <nav aria-label="Secciones del panel" className="flex items-center gap-1 sm:gap-2 overflow-x-auto">
+            {navTabs.map((tab) => (
               <button
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
                 className={`px-3 py-1.5 text-xs sm:text-sm font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 min-h-[38px] ${
                   activeTab === tab.id
-                    ? 'bg-[#182032] text-[#F8FAFC]'
-                    : 'text-slate-400 hover:text-slate-200'
+                    ? 'bg-[#141E33] text-[#7DD3FC]'
+                    : 'text-slate-400 hover:text-white'
                 }`}
               >
                 {tab.label}
@@ -380,16 +392,17 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
           </nav>
 
           <div className="flex items-center gap-3 shrink-0">
-            <span className="hidden md:inline text-xs text-slate-400 font-mono truncate max-w-[140px]">
-              {session.username}
+            <span className="hidden lg:inline text-xs text-slate-400 whitespace-nowrap">
+              <span className="font-mono text-white">{session.username}</span> ·{' '}
+              {isOwner ? 'Dueño' : 'Staff'}
             </span>
             <button
               type="button"
               onClick={onLogout}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border border-white/[0.12] text-slate-200 hover:bg-white/[0.05] transition-colors cursor-pointer whitespace-nowrap shrink-0 min-h-[38px]"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border border-sky-200/[0.14] text-slate-200 hover:bg-white/[0.05] transition-colors cursor-pointer whitespace-nowrap shrink-0 min-h-[38px]"
             >
               <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">Cerrar sesión</span>
+              <span className="hidden sm:inline">Salir</span>
             </button>
           </div>
         </div>
@@ -400,71 +413,72 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
           <>
             <div className="flex flex-col md:flex-row md:items-end justify-between gap-5 mb-8">
               <div>
-                <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#F8FAFC]">
+                <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-white">
                   Registro de sanciones
                 </h1>
                 <p className="text-sm text-slate-400 mt-1">
                   {isImportMode
                     ? `Mostrando archivo importado: ${importedFileName}`
                     : connected
-                      ? 'Conectado a AdvancedBan en modo solo lectura'
+                      ? 'Conectado en vivo con AdvancedBan'
                       : configured
                         ? 'Sin respuesta de MySQL en este momento'
                         : 'Pendiente de vincular MySQL de AdvancedBan'}
                 </p>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium rounded-md border border-white/[0.12] bg-[#101520] text-slate-200 hover:bg-[#161D2C] transition-colors cursor-pointer whitespace-nowrap min-h-[40px]"
-                >
-                  <Upload className="w-4 h-4" aria-hidden="true" />
-                  Importar CSV / JSON
-                </button>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".csv,.json,text/csv,application/json"
-                  onChange={handleFileChange}
-                  className="hidden"
-                />
-
-                {isImportMode && (
+              {isOwner && (
+                <div className="flex flex-wrap items-center gap-2.5">
                   <button
                     type="button"
-                    onClick={() => {
-                      setImportedRecords(null);
-                      setImportedFileName('');
-                      setImportError('');
-                      setPage(1);
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium text-slate-300 hover:text-[#F8FAFC] cursor-pointer whitespace-nowrap min-h-[40px]"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium rounded-md border border-sky-200/[0.14] bg-[#0E1525] text-slate-200 hover:bg-[#141E33] transition-colors cursor-pointer whitespace-nowrap min-h-[40px]"
                   >
-                    <X className="w-4 h-4" aria-hidden="true" />
-                    Volver a vivo
+                    <Upload className="w-4 h-4" aria-hidden="true" />
+                    Importar CSV / JSON
                   </button>
-                )}
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".csv,.json,text/csv,application/json"
+                    onChange={handleFileChange}
+                    className="hidden"
+                  />
 
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('conexion')}
-                  className="inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold rounded-md bg-[#E5A336] text-[#090C12] hover:bg-[#F0B44D] transition-colors cursor-pointer whitespace-nowrap min-h-[40px]"
-                >
-                  <Database className="w-4 h-4" aria-hidden="true" />
-                  Configurar MySQL
-                </button>
-              </div>
+                  {isImportMode && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setImportedRecords(null);
+                        setImportedFileName('');
+                        setImportError('');
+                        setPage(1);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium text-slate-300 hover:text-white cursor-pointer whitespace-nowrap min-h-[40px]"
+                    >
+                      <X className="w-4 h-4" aria-hidden="true" />
+                      Volver a vivo
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('equipo')}
+                    className="inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold rounded-md bg-[#38BDF8] text-[#06101B] hover:bg-[#7DD3FC] transition-colors cursor-pointer whitespace-nowrap min-h-[40px]"
+                  >
+                    Invitar staff
+                  </button>
+                </div>
+              )}
             </div>
 
             {importError && (
-              <p role="alert" className="mb-6 text-sm text-amber-300 bg-[#101520] border border-amber-400/25 rounded-md px-4 py-3">
+              <p role="alert" className="mb-6 text-sm text-sky-200 bg-[#0E1525] border border-[#38BDF8]/30 rounded-md px-4 py-3">
                 {importError}
               </p>
             )}
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 border-y border-white/[0.08] divide-y sm:divide-y-0 sm:divide-x divide-white/[0.08] mb-8">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 border-y border-sky-200/[0.1] divide-y sm:divide-y-0 sm:divide-x divide-sky-200/[0.1] mb-8">
               {[
                 { label: 'Total', value: displayCounts.total },
                 { label: 'Activas', value: displayCounts.active },
@@ -475,7 +489,7 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
               ].map((metric) => (
                 <div key={metric.label} className="py-4 px-3 sm:px-5 first:sm:pl-0 last:sm:pr-0">
                   <p className="text-xs text-slate-400 mb-1">{metric.label}</p>
-                  <p className="font-mono text-xl font-medium text-[#F8FAFC] tabular-nums">
+                  <p className="font-mono text-xl font-medium text-white tabular-nums">
                     {metric.value.toLocaleString('es-ES')}
                   </p>
                 </div>
@@ -494,7 +508,7 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
                   onChange={(e) => setSearchInput(e.target.value)}
                   placeholder="Buscar jugador, staff o motivo..."
                   aria-label="Buscar sanciones"
-                  className="w-full pl-10 pr-4 py-2.5 text-sm bg-[#101520] border border-white/[0.1] rounded-md text-[#F8FAFC] placeholder:text-slate-500 focus:border-[#E5A336] transition-colors"
+                  className="w-full pl-10 pr-4 py-2.5 text-sm bg-[#0E1525] border border-sky-200/[0.12] rounded-md text-white placeholder:text-slate-500 focus:border-[#38BDF8] transition-colors"
                 />
               </div>
 
@@ -502,7 +516,7 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
                 <div
                   role="tablist"
                   aria-label="Filtrar por estado"
-                  className="inline-flex items-center p-1 bg-[#101520] border border-white/[0.08] rounded-md"
+                  className="inline-flex items-center p-1 bg-[#0E1525] border border-sky-200/[0.1] rounded-md"
                 >
                   {(
                     [
@@ -522,8 +536,8 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
                       }}
                       className={`px-3 py-1.5 text-xs font-medium rounded transition-colors cursor-pointer whitespace-nowrap min-h-[34px] ${
                         statusFilter === tab.id
-                          ? 'bg-[#1D2638] text-[#F8FAFC]'
-                          : 'text-slate-400 hover:text-slate-200'
+                          ? 'bg-[#141E33] text-[#7DD3FC]'
+                          : 'text-slate-400 hover:text-white'
                       }`}
                     >
                       {tab.label}
@@ -538,13 +552,13 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
                     setTypeFilter(e.target.value as PunishmentTypeFilter);
                     setPage(1);
                   }}
-                  className="px-3 py-2 text-xs font-medium bg-[#101520] border border-white/[0.1] rounded-md text-slate-200 focus:border-[#E5A336] min-h-[40px]"
+                  className="px-3 py-2 text-xs font-medium bg-[#0E1525] border border-sky-200/[0.12] rounded-md text-slate-200 focus:border-[#38BDF8] min-h-[40px]"
                 >
-                  <option value="all" className="bg-[#101520]">Todos los tipos</option>
-                  <option value="ban" className="bg-[#101520]">Baneos</option>
-                  <option value="mute" className="bg-[#101520]">Mutes</option>
-                  <option value="warning" className="bg-[#101520]">Advertencias</option>
-                  <option value="kick" className="bg-[#101520]">Expulsiones</option>
+                  <option value="all" className="bg-[#0E1525]">Todos los tipos</option>
+                  <option value="ban" className="bg-[#0E1525]">Baneos</option>
+                  <option value="mute" className="bg-[#0E1525]">Mutes</option>
+                  <option value="warning" className="bg-[#0E1525]">Advertencias</option>
+                  <option value="kick" className="bg-[#0E1525]">Expulsiones</option>
                 </select>
 
                 {!isImportMode && (
@@ -552,7 +566,7 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
                     type="button"
                     onClick={() => setRefreshTick((t) => t + 1)}
                     aria-label="Actualizar sanciones"
-                    className="inline-flex items-center justify-center w-10 h-10 rounded-md border border-white/[0.1] bg-[#101520] text-slate-300 hover:text-[#F8FAFC] hover:bg-[#161D2C] transition-colors cursor-pointer"
+                    className="inline-flex items-center justify-center w-10 h-10 rounded-md border border-sky-200/[0.12] bg-[#0E1525] text-slate-300 hover:text-white hover:bg-[#141E33] transition-colors cursor-pointer"
                   >
                     <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
                   </button>
@@ -564,7 +578,7 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
                     onClick={() =>
                       exportPunishmentsCsv(isImportMode ? importedFiltered : displayItems)
                     }
-                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border border-white/[0.1] bg-[#101520] text-slate-200 hover:bg-[#161D2C] transition-colors cursor-pointer whitespace-nowrap min-h-[40px]"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border border-sky-200/[0.12] bg-[#0E1525] text-slate-200 hover:bg-[#141E33] transition-colors cursor-pointer whitespace-nowrap min-h-[40px]"
                   >
                     <Download className="w-3.5 h-3.5" aria-hidden="true" />
                     Exportar CSV
@@ -573,22 +587,22 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
               </div>
             </div>
 
-            <div className="bg-[#101520] border border-white/[0.08] rounded-lg overflow-hidden">
+            <div className="bg-[#0E1525] border border-sky-200/[0.1] rounded-lg overflow-hidden">
               {loading ? (
-                <div className="divide-y divide-white/[0.06]">
+                <div className="divide-y divide-sky-200/[0.06]">
                   {Array.from({ length: 6 }).map((_, idx) => (
                     <div key={idx} className="h-14 px-5 flex items-center gap-4 animate-pulse">
-                      <div className="h-3.5 w-28 bg-white/[0.06] rounded" />
-                      <div className="h-3.5 w-20 bg-white/[0.06] rounded" />
-                      <div className="h-3.5 flex-1 max-w-xs bg-white/[0.06] rounded" />
-                      <div className="h-3.5 w-24 bg-white/[0.06] rounded hidden sm:block" />
+                      <div className="h-3.5 w-28 bg-sky-200/[0.08] rounded" />
+                      <div className="h-3.5 w-20 bg-sky-200/[0.08] rounded" />
+                      <div className="h-3.5 flex-1 max-w-xs bg-sky-200/[0.08] rounded" />
+                      <div className="h-3.5 w-24 bg-sky-200/[0.08] rounded hidden sm:block" />
                     </div>
                   ))}
                 </div>
               ) : displayItems.length === 0 ? (
                 <div className="py-16 px-6 text-center max-w-lg mx-auto">
-                  <Database className="w-8 h-8 text-[#E5A336]/80 mx-auto mb-4" aria-hidden="true" />
-                  <h2 className="font-display text-xl font-bold text-[#F8FAFC] mb-2">
+                  <Database className="w-8 h-8 text-[#38BDF8]/80 mx-auto mb-4" aria-hidden="true" />
+                  <h2 className="font-display text-xl font-bold text-white mb-2">
                     {!isImportMode && !configured
                       ? 'Conecta AdvancedBan para cargar datos'
                       : !isImportMode && !connected
@@ -598,25 +612,16 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
                   <p className="text-sm text-slate-400 leading-relaxed mb-6">
                     {!isImportMode && apiMessage
                       ? apiMessage
-                      : 'Ajusta la búsqueda o importa un archivo exportado de AdvancedBan desde phpMyAdmin.'}
+                      : 'Ajusta la búsqueda o los filtros para ver otros registros.'}
                   </p>
-                  {!isImportMode && !connected && (
-                    <div className="flex flex-wrap items-center justify-center gap-3">
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('conexion')}
-                        className="px-4 py-2.5 text-sm font-semibold rounded-md bg-[#E5A336] text-[#090C12] hover:bg-[#F0B44D] transition-colors cursor-pointer"
-                      >
-                        Ver configuración
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => fileInputRef.current?.click()}
-                        className="px-4 py-2.5 text-sm font-medium rounded-md border border-white/[0.12] text-slate-200 hover:bg-white/[0.04] transition-colors cursor-pointer"
-                      >
-                        Importar CSV / JSON
-                      </button>
-                    </div>
+                  {isOwner && !isImportMode && !connected && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('conexion')}
+                      className="px-4 py-2.5 text-sm font-semibold rounded-md bg-[#38BDF8] text-[#06101B] hover:bg-[#7DD3FC] transition-colors cursor-pointer"
+                    >
+                      Ver configuración
+                    </button>
                   )}
                 </div>
               ) : (
@@ -624,7 +629,7 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
                   <div className="overflow-x-auto">
                     <table className="w-full text-left border-collapse">
                       <thead>
-                        <tr className="border-b border-white/[0.08] text-xs text-slate-400">
+                        <tr className="border-b border-sky-200/[0.08] text-xs text-slate-400">
                           <th className="py-3 px-5 font-medium">Jugador</th>
                           <th className="py-3 px-4 font-medium">Tipo</th>
                           <th className="py-3 px-4 font-medium">Motivo</th>
@@ -633,18 +638,18 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
                           <th className="py-3 px-5 font-medium text-right">Estado</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-white/[0.06] text-sm">
+                      <tbody className="divide-y divide-sky-200/[0.06] text-sm">
                         {displayItems.map((row) => (
                           <tr
                             key={`${row.id}-${row.start}-${row.name}`}
                             onClick={() => setSelectedRecord(row)}
-                            className="hover:bg-white/[0.03] transition-colors cursor-pointer"
+                            className="hover:bg-sky-200/[0.03] transition-colors cursor-pointer"
                           >
-                            <td className="py-3.5 px-5 font-medium text-[#F8FAFC] whitespace-nowrap">
+                            <td className="py-3.5 px-5 font-medium text-white whitespace-nowrap">
                               <div className="flex items-center gap-3">
                                 <span
                                   aria-hidden="true"
-                                  className="w-7 h-7 rounded bg-[#1B2436] text-[#F8D591] text-xs font-mono font-medium inline-flex items-center justify-center shrink-0"
+                                  className="w-7 h-7 rounded bg-[#14233C] text-[#7DD3FC] text-xs font-mono font-medium inline-flex items-center justify-center shrink-0"
                                 >
                                   {row.name.slice(0, 1).toUpperCase()}
                                 </span>
@@ -668,7 +673,7 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
                             </td>
                             <td className="py-3.5 px-5 text-right whitespace-nowrap text-xs tabular-nums">
                               {row.active ? (
-                                <span className="text-[#F8D591] font-medium">
+                                <span className="text-[#7DD3FC] font-medium">
                                   {formatRemaining(row.end, true)}
                                 </span>
                               ) : (
@@ -682,7 +687,7 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
                   </div>
 
                   {totalPages > 1 && (
-                    <div className="flex items-center justify-between gap-4 px-5 py-3.5 border-t border-white/[0.08] text-xs text-slate-400 tabular-nums">
+                    <div className="flex items-center justify-between gap-4 px-5 py-3.5 border-t border-sky-200/[0.08] text-xs text-slate-400 tabular-nums">
                       <span>
                         Página {safePage} de {totalPages} · {displayTotal.toLocaleString('es-ES')} registros
                       </span>
@@ -691,7 +696,7 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
                           type="button"
                           disabled={safePage <= 1}
                           onClick={() => setPage((p) => Math.max(1, p - 1))}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded border border-white/[0.1] text-slate-200 hover:bg-white/[0.04] disabled:opacity-40 cursor-pointer"
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded border border-sky-200/[0.12] text-slate-200 hover:bg-white/[0.04] disabled:opacity-40 cursor-pointer"
                         >
                           <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
                           Anterior
@@ -700,7 +705,7 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
                           type="button"
                           disabled={safePage >= totalPages}
                           onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded border border-white/[0.1] text-slate-200 hover:bg-white/[0.04] disabled:opacity-40 cursor-pointer"
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded border border-sky-200/[0.12] text-slate-200 hover:bg-white/[0.04] disabled:opacity-40 cursor-pointer"
                         >
                           Siguiente
                           <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
@@ -714,22 +719,26 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
           </>
         )}
 
-        {activeTab === 'conexion' && (
+        {activeTab === 'equipo' && isOwner && (
+          <TeamTab token={session.token} onUnauthorized={onUnauthorized} />
+        )}
+
+        {activeTab === 'conexion' && isOwner && (
           <div className="max-w-3xl space-y-8">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-white/[0.08]">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-sky-200/[0.1]">
               <div>
-                <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#F8FAFC]">
+                <h1 className="font-display text-2xl sm:text-3xl font-bold text-white">
                   Conexión con AdvancedBan
                 </h1>
                 <p className="text-sm text-slate-400 mt-1">
-                  Lee directamente las tablas <span className="font-mono text-slate-300">Punishments</span> y <span className="font-mono text-slate-300">PunishmentHistory</span> mediante MySQL en modo solo lectura.
+                  Lee las tablas <span className="font-mono text-slate-200">Punishments</span> y <span className="font-mono text-slate-200">PunishmentHistory</span> sin duplicar sanciones activas.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={handleTestConnection}
                 disabled={testingConnection}
-                className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold rounded-md bg-[#E5A336] text-[#090C12] hover:bg-[#F0B44D] disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap self-start sm:self-auto"
+                className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold rounded-md bg-[#38BDF8] text-[#06101B] hover:bg-[#7DD3FC] disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap self-start sm:self-auto"
               >
                 {testingConnection ? (
                   <>
@@ -749,33 +758,33 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
               <div
                 className={`p-4 rounded-md border text-sm ${
                   connectionFeedback.ok
-                    ? 'bg-[#101520] border-[#E5A336]/40 text-[#F8D591]'
-                    : 'bg-[#101520] border-white/[0.12] text-slate-300'
+                    ? 'bg-[#0E1525] border-[#38BDF8]/40 text-[#7DD3FC]'
+                    : 'bg-[#0E1525] border-white/[0.12] text-slate-300'
                 }`}
               >
                 {connectionFeedback.text}
               </div>
             )}
 
-            <div className="bg-[#101520] border border-white/[0.08] rounded-lg p-6 space-y-4">
-              <h2 className="font-display text-lg font-semibold text-[#F8FAFC]">
-                1. Activa MySQL en tu plugin AdvancedBan
+            <div className="bg-[#0E1525] border border-sky-200/[0.1] rounded-lg p-6 space-y-4">
+              <h2 className="font-display text-lg font-semibold text-white">
+                1. Configuración en AdvancedBan
               </h2>
               <p className="text-sm text-slate-400 leading-relaxed">
-                Crea una base de datos MySQL en tu hosting y un usuario con permiso <span className="font-mono text-slate-200">SELECT</span> para esta web. Luego pega esta configuración en el plugin y reinicia el servidor de Minecraft.
+                Asegúrate de tener MySQL activado en <span className="font-mono text-slate-200">plugins/AdvancedBan/config.yml</span>.
               </p>
-              <div className="relative bg-[#090C12] border border-white/[0.1] rounded-md p-4">
+              <div className="relative bg-[#070B14] border border-sky-200/[0.12] rounded-md p-4">
                 <pre className="font-mono text-xs text-slate-200 overflow-x-auto leading-relaxed">
                   {CONFIG_SNIPPET}
                 </pre>
                 <button
                   type="button"
                   onClick={handleCopySnippet}
-                  className="mt-3 sm:mt-0 sm:absolute sm:top-3 sm:right-3 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded bg-[#182032] text-slate-200 hover:text-[#F8D591] cursor-pointer"
+                  className="mt-3 sm:mt-0 sm:absolute sm:top-3 sm:right-3 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded bg-[#141E33] text-slate-200 hover:text-[#7DD3FC] cursor-pointer"
                 >
                   {copiedSnippet ? (
                     <>
-                      <Check className="w-3.5 h-3.5 text-[#E5A336]" aria-hidden="true" />
+                      <Check className="w-3.5 h-3.5 text-[#38BDF8]" aria-hidden="true" />
                       Copiado
                     </>
                   ) : (
@@ -788,17 +797,14 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
               </div>
             </div>
 
-            <div className="bg-[#101520] border border-white/[0.08] rounded-lg p-6 space-y-5">
-              <h2 className="font-display text-lg font-semibold text-[#F8FAFC]">
-                2. Configura los secretos del servidor (Ajustes → Secrets)
+            <div className="bg-[#0E1525] border border-sky-200/[0.1] rounded-lg p-6 space-y-5">
+              <h2 className="font-display text-lg font-semibold text-white">
+                2. Variables del servidor (Railway → Variables)
               </h2>
-              <p className="text-sm text-slate-400 leading-relaxed">
-                Todas las credenciales se leen únicamente en el servidor y nunca llegan al navegador.
-              </p>
               {ENV_GROUPS.map((group) => (
                 <div key={group.title}>
                   <p className="text-xs font-medium text-slate-400 mb-2">{group.title}</p>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 font-mono text-xs text-[#F8D591] bg-[#090C12] border border-white/[0.1] rounded-md p-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 font-mono text-xs text-[#7DD3FC] bg-[#070B14] border border-sky-200/[0.12] rounded-md p-4">
                     {group.vars.map((name) => (
                       <span key={name}>{name}</span>
                     ))}
@@ -811,38 +817,43 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
 
         {activeTab === 'cuenta' && (
           <div className="max-w-xl space-y-6">
-            <div className="pb-6 border-b border-white/[0.08]">
-              <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#F8FAFC]">
-                Cuenta de administrador
+            <div className="pb-6 border-b border-sky-200/[0.1]">
+              <h1 className="font-display text-2xl sm:text-3xl font-bold text-white">
+                Mi cuenta
               </h1>
               <p className="text-sm text-slate-400 mt-1">
-                Sesión activa como <span className="font-mono text-slate-200">{session.username}</span>.
+                Sesión activa como <span className="font-mono text-white">{session.username}</span> ·{' '}
+                {isOwner ? 'Dueño principal' : 'Miembro del staff'}.
               </p>
             </div>
 
-            <div className="bg-[#101520] border border-white/[0.08] rounded-lg p-6 space-y-4">
+            <div className="bg-[#0E1525] border border-sky-200/[0.1] rounded-lg p-6 space-y-4">
               <div className="flex items-start gap-3">
-                <ShieldCheck className="w-5 h-5 text-[#E5A336] shrink-0 mt-0.5" aria-hidden="true" />
+                <ShieldCheck className="w-5 h-5 text-[#38BDF8] shrink-0 mt-0.5" aria-hidden="true" />
                 <div className="text-sm text-slate-300 leading-relaxed">
-                  <p className="font-semibold text-[#F8FAFC] mb-1">
-                    Origen de credenciales: {session.source === 'env' ? 'Variables de entorno (Secrets)' : 'Configuración inicial del panel'}
+                  <p className="font-semibold text-white mb-1">
+                    {session.source === 'env'
+                      ? 'Credenciales configuradas en Railway'
+                      : session.source === 'setup'
+                        ? 'Cuenta inicial del panel'
+                        : 'Cuenta individual de staff'}
                   </p>
                   <p className="text-slate-400">
                     {session.source === 'env'
-                      ? 'Para cambiar tu usuario o contraseña, edita ADMIN_USERNAME y ADMIN_PASSWORD en Ajustes → Secrets.'
-                      : 'La contraseña se almacena protegida mediante hash en el servidor. Puedes cambiarla a continuación.'}
+                      ? 'Para cambiar tu usuario o contraseña principal, edita ADMIN_USERNAME y ADMIN_PASSWORD en Railway → Variables.'
+                      : 'Tu contraseña se guarda cifrada mediante hash en el servidor. Puedes cambiarla cuando quieras.'}
                   </p>
                 </div>
               </div>
             </div>
 
-            {session.source === 'setup' && (
+            {session.source !== 'env' && (
               <form
                 onSubmit={handleUpdatePassword}
                 noValidate
-                className="bg-[#101520] border border-white/[0.08] rounded-lg p-6 space-y-4"
+                className="bg-[#0E1525] border border-sky-200/[0.1] rounded-lg p-6 space-y-4"
               >
-                <h2 className="font-display text-lg font-semibold text-[#F8FAFC]">
+                <h2 className="font-display text-lg font-semibold text-white">
                   Cambiar contraseña
                 </h2>
 
@@ -856,7 +867,7 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
                     autoComplete="current-password"
                     value={currentPassword}
                     onChange={(e) => setCurrentPassword(e.target.value)}
-                    className="w-full px-3.5 py-2.5 text-sm bg-[#090C12] border border-white/[0.12] rounded-md text-[#F8FAFC] focus:border-[#E5A336]"
+                    className="w-full px-3.5 py-2.5 text-sm bg-[#070B14] border border-sky-200/[0.14] rounded-md text-white focus:border-[#38BDF8]"
                   />
                 </div>
 
@@ -871,7 +882,7 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
                     placeholder="Mínimo 8 caracteres"
-                    className="w-full px-3.5 py-2.5 text-sm bg-[#090C12] border border-white/[0.12] rounded-md text-[#F8FAFC] focus:border-[#E5A336]"
+                    className="w-full px-3.5 py-2.5 text-sm bg-[#070B14] border border-sky-200/[0.14] rounded-md text-white focus:border-[#38BDF8]"
                   />
                 </div>
 
@@ -885,12 +896,12 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
                     autoComplete="new-password"
                     value={confirmNewPassword}
                     onChange={(e) => setConfirmNewPassword(e.target.value)}
-                    className="w-full px-3.5 py-2.5 text-sm bg-[#090C12] border border-white/[0.12] rounded-md text-[#F8FAFC] focus:border-[#E5A336]"
+                    className="w-full px-3.5 py-2.5 text-sm bg-[#070B14] border border-sky-200/[0.14] rounded-md text-white focus:border-[#38BDF8]"
                   />
                 </div>
 
                 {passwordStatus && (
-                  <p className={`text-sm ${passwordStatus.ok ? 'text-[#F8D591]' : 'text-red-300'}`}>
+                  <p className={`text-sm ${passwordStatus.ok ? 'text-[#7DD3FC]' : 'text-red-300'}`}>
                     {passwordStatus.text}
                   </p>
                 )}
@@ -898,7 +909,7 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
                 <button
                   type="submit"
                   disabled={savingPassword}
-                  className="px-5 py-2.5 text-sm font-semibold rounded-md bg-[#E5A336] text-[#090C12] hover:bg-[#F0B44D] disabled:opacity-60 transition-colors cursor-pointer"
+                  className="px-5 py-2.5 text-sm font-semibold rounded-md bg-[#38BDF8] text-[#06101B] hover:bg-[#7DD3FC] disabled:opacity-60 transition-colors cursor-pointer"
                 >
                   {savingPassword ? 'Guardando...' : 'Actualizar contraseña'}
                 </button>
@@ -917,7 +928,7 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
           onClick={() => setSelectedRecord(null)}
         >
           <div
-            className="w-full max-w-lg bg-[#101520] border border-white/[0.12] rounded-lg p-6 sm:p-7 shadow-2xl"
+            className="w-full max-w-lg bg-[#0E1525] border border-sky-200/[0.14] rounded-lg p-6 sm:p-7 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-4 mb-6">
@@ -927,7 +938,7 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
                 </p>
                 <h2
                   id="detail-modal-title"
-                  className="font-display text-2xl font-bold text-[#F8FAFC]"
+                  className="font-display text-2xl font-bold text-white"
                 >
                   {selectedRecord.name}
                 </h2>
@@ -936,24 +947,24 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
                 type="button"
                 onClick={() => setSelectedRecord(null)}
                 aria-label="Cerrar detalle"
-                className="p-2 text-slate-400 hover:text-[#F8FAFC] cursor-pointer"
+                className="p-2 text-slate-400 hover:text-white cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <dl className="grid grid-cols-2 gap-x-6 gap-y-5 text-sm border-y border-white/[0.08] py-5 mb-5">
+            <dl className="grid grid-cols-2 gap-x-6 gap-y-5 text-sm border-y border-sky-200/[0.1] py-5 mb-5">
               <div>
                 <dt className="text-xs text-slate-400 mb-1">Tipo</dt>
-                <dd className="text-[#F8FAFC] font-medium inline-flex items-center gap-1.5">
+                <dd className="text-white font-medium inline-flex items-center gap-1.5">
                   <TypeIcon punishmentType={selectedRecord.punishmentType} />
                   {formatPunishmentType(selectedRecord.punishmentType)}
                 </dd>
               </div>
               <div>
                 <dt className="text-xs text-slate-400 mb-1">Estado</dt>
-                <dd className="text-[#F8FAFC] font-medium inline-flex items-center gap-1.5">
-                  <CheckCircle2 className="w-3.5 h-3.5 text-[#E5A336]" aria-hidden="true" />
+                <dd className="text-white font-medium inline-flex items-center gap-1.5">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-[#38BDF8]" aria-hidden="true" />
                   {formatRemaining(selectedRecord.end, selectedRecord.active)}
                 </dd>
               </div>
@@ -989,7 +1000,7 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
 
             <div>
               <p className="text-xs text-slate-400 mb-1.5">Motivo registrado</p>
-              <p className="text-sm text-slate-200 leading-relaxed bg-[#090C12] border border-white/[0.08] rounded-md p-4">
+              <p className="text-sm text-slate-200 leading-relaxed bg-[#070B14] border border-sky-200/[0.1] rounded-md p-4">
                 {selectedRecord.reason}
               </p>
             </div>

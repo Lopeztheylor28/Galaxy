@@ -8,6 +8,7 @@ import { createServer as createViteServer } from 'vite';
 
 type StatusFilter = 'all' | 'active' | 'history';
 type TypeFilter = 'all' | 'ban' | 'mute' | 'warning' | 'kick';
+type UserRole = 'owner' | 'staff';
 
 interface PunishmentRow {
   id: number | string;
@@ -38,11 +39,36 @@ interface StoredAdminCredential {
   createdAt: number;
 }
 
+interface StaffUserRow {
+  id: number;
+  username: string;
+  password_salt: string;
+  password_hash: string;
+  role: 'staff';
+  active: number;
+  created_at: number;
+  last_login_at: number | null;
+}
+
+interface InviteRow {
+  id: number;
+  token_hash: string;
+  label: string;
+  created_by: string;
+  created_at: number;
+  expires_at: number;
+  max_uses: number;
+  uses_count: number;
+  revoked: number;
+}
+
 interface AuthSessionPayload {
   sub: string;
   jti: string;
   exp: number;
-  src: 'env' | 'setup';
+  role: UserRole;
+  src: 'env' | 'setup' | 'db';
+  uid?: number;
 }
 
 interface AuthedRequest extends Request {
@@ -55,13 +81,12 @@ const TOKEN_TTL_MS = 8 * 60 * 60 * 1000; // 8 hours
 const AUTH_DIR = path.resolve(process.cwd(), '.data');
 const AUTH_FILE = path.join(AUTH_DIR, 'admin-auth.json');
 
-// Session signing key from env or in-memory random bytes fallback
 const SESSION_SECRET =
   process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim().length >= 16
     ? process.env.SESSION_SECRET.trim()
     : crypto.randomBytes(32).toString('hex');
 
-const revokedTokens = new Map<string, number>(); // jti -> expiresAt
+const revokedTokens = new Map<string, number>();
 const loginAttempts = new Map<string, { count: number; lockUntil: number }>();
 
 const TYPE_MAP: Record<Exclude<TypeFilter, 'all'>, string[]> = {
@@ -73,11 +98,16 @@ const TYPE_MAP: Record<Exclude<TypeFilter, 'all'>, string[]> = {
 
 let pool: mysql.Pool | null = null;
 let poolKey = '';
+let staffSchemaReadyKey = '';
 
 function hashPassword(password: string, existingSalt?: string): { salt: string; hash: string } {
   const salt = existingSalt || crypto.randomBytes(16).toString('hex');
   const derived = crypto.scryptSync(password, salt, 64).toString('hex');
   return { salt, hash: derived };
+}
+
+function hashToken(rawToken: string): string {
+  return crypto.createHash('sha256').update(rawToken).digest('hex');
 }
 
 function timingSafeHexEqual(a: string, b: string): boolean {
@@ -95,6 +125,10 @@ function timingSafeStringEqual(a: string, b: string): boolean {
   const digestA = crypto.createHash('sha256').update(a).digest();
   const digestB = crypto.createHash('sha256').update(b).digest();
   return crypto.timingSafeEqual(digestA, digestB);
+}
+
+function isValidUsername(name: string): boolean {
+  return name.length >= 3 && name.length <= 32 && /^[a-zA-Z0-9_.-]+$/.test(name);
 }
 
 function getEnvAdmin(): { username: string; password: string } | null {
@@ -178,7 +212,8 @@ function verifySessionToken(token: string): AuthSessionPayload | null {
       typeof parsed.sub !== 'string' ||
       typeof parsed.jti !== 'string' ||
       typeof parsed.exp !== 'number' ||
-      (parsed.src !== 'env' && parsed.src !== 'setup')
+      (parsed.role !== 'owner' && parsed.role !== 'staff') ||
+      (parsed.src !== 'env' && parsed.src !== 'setup' && parsed.src !== 'db')
     ) {
       return null;
     }
@@ -195,21 +230,6 @@ function extractBearerToken(req: Request): string | null {
   if (!header || !header.startsWith('Bearer ')) return null;
   const token = header.slice(7).trim();
   return token || null;
-}
-
-function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): void {
-  const token = extractBearerToken(req);
-  if (!token) {
-    res.status(401).json({ error: 'Debes iniciar sesión como administrador.' });
-    return;
-  }
-  const payload = verifySessionToken(token);
-  if (!payload) {
-    res.status(401).json({ error: 'Sesión inválida o expirada. Inicia sesión nuevamente.' });
-    return;
-  }
-  req.admin = payload;
-  next();
 }
 
 function getClientKey(req: Request): string {
@@ -276,13 +296,97 @@ function getPool(): mysql.Pool | null {
       password: cfg.password,
       database: cfg.database,
       waitForConnections: true,
-      connectionLimit: 4,
+      connectionLimit: 5,
       connectTimeout: 7000,
       ...(cfg.sslEnabled ? { ssl: { rejectUnauthorized: true } } : {}),
     });
     poolKey = nextKey;
+    staffSchemaReadyKey = '';
   }
   return pool;
+}
+
+async function ensureStaffTables(db: mysql.Pool): Promise<void> {
+  if (staffSchemaReadyKey === poolKey && staffSchemaReadyKey !== '') return;
+
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS \`panel_users\` (
+      \`id\` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+      \`username\` VARCHAR(32) NOT NULL,
+      \`password_salt\` VARCHAR(64) NOT NULL,
+      \`password_hash\` VARCHAR(128) NOT NULL,
+      \`role\` VARCHAR(16) NOT NULL DEFAULT 'staff',
+      \`active\` TINYINT(1) NOT NULL DEFAULT 1,
+      \`created_at\` BIGINT NOT NULL,
+      \`last_login_at\` BIGINT NULL,
+      PRIMARY KEY (\`id\`),
+      UNIQUE KEY \`uniq_panel_username\` (\`username\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS \`panel_invites\` (
+      \`id\` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+      \`token_hash\` VARCHAR(64) NOT NULL,
+      \`label\` VARCHAR(64) NOT NULL DEFAULT '',
+      \`created_by\` VARCHAR(32) NOT NULL,
+      \`created_at\` BIGINT NOT NULL,
+      \`expires_at\` BIGINT NOT NULL,
+      \`max_uses\` INT UNSIGNED NOT NULL DEFAULT 1,
+      \`uses_count\` INT UNSIGNED NOT NULL DEFAULT 0,
+      \`revoked\` TINYINT(1) NOT NULL DEFAULT 0,
+      PRIMARY KEY (\`id\`),
+      UNIQUE KEY \`uniq_invite_token_hash\` (\`token_hash\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+
+  staffSchemaReadyKey = poolKey;
+}
+
+async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): Promise<void> {
+  const token = extractBearerToken(req);
+  if (!token) {
+    res.status(401).json({ error: 'Debes iniciar sesión.' });
+    return;
+  }
+  const payload = verifySessionToken(token);
+  if (!payload) {
+    res.status(401).json({ error: 'Sesión inválida o expirada. Inicia sesión nuevamente.' });
+    return;
+  }
+
+  // Immediately revoke access for suspended/deleted DB staff accounts
+  if (payload.src === 'db' && typeof payload.uid === 'number') {
+    const db = getPool();
+    if (db) {
+      try {
+        await ensureStaffTables(db);
+        const [rows] = await db.query(
+          `SELECT id, active FROM \`panel_users\` WHERE id = ? LIMIT 1`,
+          [payload.uid]
+        );
+        const row = Array.isArray(rows) ? (rows[0] as { id: number; active: number } | undefined) : undefined;
+        if (!row || Number(row.active) !== 1) {
+          res.status(401).json({ error: 'Tu cuenta fue desactivada o eliminada.' });
+          return;
+        }
+      } catch {
+        res.status(503).json({ error: 'No se pudo validar tu sesión en este momento.' });
+        return;
+      }
+    }
+  }
+
+  req.admin = payload;
+  next();
+}
+
+function requireOwner(req: AuthedRequest, res: Response, next: NextFunction): void {
+  if (!req.admin || req.admin.role !== 'owner') {
+    res.status(403).json({ error: 'Solo el administrador principal puede realizar esta acción.' });
+    return;
+  }
+  next();
 }
 
 function getTableNames() {
@@ -366,14 +470,13 @@ async function startServer() {
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '100kb' }));
 
-  // Discourage search engine indexing on this private panel
   app.use((_req, res, next) => {
     res.setHeader('X-Robots-Tag', 'noindex, nofollow');
     res.setHeader('Cache-Control', 'no-store');
     next();
   });
 
-  // Public auth state check (never leaks credentials)
+  // Public auth state check
   app.get('/api/auth/state', (_req, res) => {
     const mode = getAuthMode();
     res.json({
@@ -382,7 +485,190 @@ async function startServer() {
     });
   });
 
-  // One-time initial admin claim (locks immediately after first claim or when env vars exist)
+  // Validate an invite link token before showing the staff registration form
+  app.get('/api/auth/invite', async (req, res) => {
+    const rawToken = typeof req.query.token === 'string' ? req.query.token.trim() : '';
+    if (!rawToken || rawToken.length < 16 || rawToken.length > 128) {
+      res.status(404).json({ valid: false, error: 'El enlace de invitación no es válido.' });
+      return;
+    }
+
+    const db = getPool();
+    if (!db) {
+      res.status(503).json({
+        valid: false,
+        error: 'La base de datos de cuentas no está disponible.',
+      });
+      return;
+    }
+
+    try {
+      await ensureStaffTables(db);
+      const tokenHash = hashToken(rawToken);
+      const [rows] = await db.query(
+        `SELECT id, label, expires_at, max_uses, uses_count, revoked
+         FROM \`panel_invites\`
+         WHERE token_hash = ? LIMIT 1`,
+        [tokenHash]
+      );
+      const invite = Array.isArray(rows) ? (rows[0] as InviteRow | undefined) : undefined;
+      if (
+        !invite ||
+        Number(invite.revoked) === 1 ||
+        Number(invite.expires_at) <= Date.now() ||
+        Number(invite.uses_count) >= Number(invite.max_uses)
+      ) {
+        res.status(410).json({
+          valid: false,
+          error: 'Este enlace de invitación ya fue utilizado, revocado o expiró. Inicia sesión con tu cuenta.',
+        });
+        return;
+      }
+
+      res.json({
+        valid: true,
+        label: invite.label || 'Equipo de Galaxy Network',
+        expiresAt: Number(invite.expires_at),
+      });
+    } catch {
+      res.status(503).json({
+        valid: false,
+        error: 'No se pudo validar el enlace de invitación.',
+      });
+    }
+  });
+
+  // Register a new staff account using a valid invite link token
+  app.post('/api/auth/register', async (req, res) => {
+    const clientKey = `reg:${getClientKey(req)}`;
+    const limit = checkRateLimit(clientKey);
+    if (!limit.allowed) {
+      res.status(429).json({
+        error: `Demasiados intentos. Espera ${limit.waitSeconds} segundos.`,
+      });
+      return;
+    }
+
+    const rawToken = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+    const rawUser = typeof req.body?.username === 'string' ? req.body.username.trim() : '';
+    const rawPass = typeof req.body?.password === 'string' ? req.body.password : '';
+
+    if (!rawToken || rawToken.length < 16) {
+      res.status(403).json({ error: 'Necesitas un enlace de invitación válido para registrarte.' });
+      return;
+    }
+    if (!isValidUsername(rawUser)) {
+      res.status(400).json({
+        error: 'El usuario debe tener entre 3 y 32 caracteres (letras, números, punto o guiones).',
+      });
+      return;
+    }
+    if (rawPass.length < 8 || rawPass.length > 128) {
+      res.status(400).json({ error: 'La contraseña debe tener al menos 8 caracteres.' });
+      return;
+    }
+
+    // Reserve owner username so staff cannot spoof it
+    const envAdmin = getEnvAdmin();
+    const storedOwner = readStoredAdmin();
+    if (
+      (envAdmin && rawUser.toLowerCase() === envAdmin.username.toLowerCase()) ||
+      (storedOwner && rawUser.toLowerCase() === storedOwner.username.toLowerCase())
+    ) {
+      res.status(409).json({ error: 'Ese nombre de usuario ya está en uso.' });
+      return;
+    }
+
+    const db = getPool();
+    if (!db) {
+      res.status(503).json({ error: 'La base de datos MySQL no está configurada.' });
+      return;
+    }
+
+    try {
+      await ensureStaffTables(db);
+      const tokenHash = hashToken(rawToken);
+      const conn = await db.getConnection();
+      try {
+        await conn.beginTransaction();
+
+        const [inviteRows] = await conn.query(
+          `SELECT id, expires_at, max_uses, uses_count, revoked
+           FROM \`panel_invites\`
+           WHERE token_hash = ? LIMIT 1 FOR UPDATE`,
+          [tokenHash]
+        );
+        const invite = Array.isArray(inviteRows) ? (inviteRows[0] as InviteRow | undefined) : undefined;
+        if (
+          !invite ||
+          Number(invite.revoked) === 1 ||
+          Number(invite.expires_at) <= Date.now() ||
+          Number(invite.uses_count) >= Number(invite.max_uses)
+        ) {
+          await conn.rollback();
+          recordFailedAttempt(clientKey);
+          res.status(410).json({
+            error: 'Este enlace de invitación ya fue usado o expiró. Inicia sesión con tu cuenta.',
+          });
+          return;
+        }
+
+        const [existingRows] = await conn.query(
+          `SELECT id FROM \`panel_users\` WHERE LOWER(username) = LOWER(?) LIMIT 1`,
+          [rawUser]
+        );
+        if (Array.isArray(existingRows) && existingRows.length > 0) {
+          await conn.rollback();
+          res.status(409).json({ error: 'Ese nombre de usuario ya está registrado.' });
+          return;
+        }
+
+        const now = Date.now();
+        const { salt, hash } = hashPassword(rawPass);
+        const [insertResult] = await conn.query(
+          `INSERT INTO \`panel_users\` (username, password_salt, password_hash, role, active, created_at, last_login_at)
+           VALUES (?, ?, ?, 'staff', 1, ?, ?)`,
+          [rawUser, salt, hash, now, now]
+        );
+
+        await conn.query(
+          `UPDATE \`panel_invites\` SET uses_count = uses_count + 1 WHERE id = ?`,
+          [invite.id]
+        );
+
+        await conn.commit();
+        clearAttempts(clientKey);
+
+        const uid = Number((insertResult as mysql.ResultSetHeader).insertId);
+        const exp = Date.now() + TOKEN_TTL_MS;
+        const token = signSessionToken({
+          sub: rawUser,
+          jti: crypto.randomUUID(),
+          exp,
+          role: 'staff',
+          src: 'db',
+          uid,
+        });
+
+        res.status(201).json({
+          token,
+          username: rawUser,
+          role: 'staff',
+          source: 'db',
+          expiresAt: exp,
+        });
+      } catch (err) {
+        await conn.rollback();
+        throw err;
+      } finally {
+        conn.release();
+      }
+    } catch {
+      res.status(500).json({ error: 'No se pudo completar el registro. Intenta de nuevo.' });
+    }
+  });
+
+  // One-time initial owner setup (when ADMIN_USERNAME/PASSWORD env vars are not set)
   app.post('/api/auth/setup', (req, res) => {
     if (getAuthMode() !== 'none') {
       res.status(409).json({
@@ -394,16 +680,14 @@ async function startServer() {
     const rawUser = typeof req.body?.username === 'string' ? req.body.username.trim() : '';
     const rawPass = typeof req.body?.password === 'string' ? req.body.password : '';
 
-    if (rawUser.length < 3 || rawUser.length > 32 || !/^[a-zA-Z0-9_.-]+$/.test(rawUser)) {
+    if (!isValidUsername(rawUser)) {
       res.status(400).json({
-        error: 'El usuario debe tener entre 3 y 32 caracteres (letras, números, punto, guion o guion bajo).',
+        error: 'El usuario debe tener entre 3 y 32 caracteres (letras, números, punto o guiones).',
       });
       return;
     }
     if (rawPass.length < 8 || rawPass.length > 128) {
-      res.status(400).json({
-        error: 'La contraseña debe tener al menos 8 caracteres.',
-      });
+      res.status(400).json({ error: 'La contraseña debe tener al menos 8 caracteres.' });
       return;
     }
 
@@ -420,18 +704,20 @@ async function startServer() {
       sub: rawUser,
       jti: crypto.randomUUID(),
       exp,
+      role: 'owner',
       src: 'setup',
     });
 
     res.status(201).json({
       token,
       username: rawUser,
+      role: 'owner',
       source: 'setup',
       expiresAt: exp,
     });
   });
 
-  app.post('/api/auth/login', (req, res) => {
+  app.post('/api/auth/login', async (req, res) => {
     const clientKey = getClientKey(req);
     const limit = checkRateLimit(clientKey);
     if (!limit.allowed) {
@@ -449,59 +735,115 @@ async function startServer() {
       return;
     }
 
+    // 1. Check Owner env credentials
     const envAdmin = getEnvAdmin();
-    if (envAdmin) {
-      const userOk = timingSafeStringEqual(rawUser, envAdmin.username);
+    if (envAdmin && timingSafeStringEqual(rawUser, envAdmin.username)) {
       const passOk = timingSafeStringEqual(rawPass, envAdmin.password);
-      if (!userOk || !passOk) {
+      if (!passOk) {
         recordFailedAttempt(clientKey);
         res.status(401).json({ error: 'Usuario o contraseña incorrectos.' });
         return;
       }
-
       clearAttempts(clientKey);
       const exp = Date.now() + TOKEN_TTL_MS;
       const token = signSessionToken({
         sub: envAdmin.username,
         jti: crypto.randomUUID(),
         exp,
+        role: 'owner',
         src: 'env',
       });
-      res.json({ token, username: envAdmin.username, source: 'env', expiresAt: exp });
+      res.json({ token, username: envAdmin.username, role: 'owner', source: 'env', expiresAt: exp });
       return;
     }
 
-    const stored = readStoredAdmin();
-    if (!stored) {
-      res.status(409).json({ error: 'Crea primero la cuenta de administrador.' });
-      return;
+    // 2. Check one-time setup owner (only if env admin not set)
+    if (!envAdmin) {
+      const stored = readStoredAdmin();
+      if (stored && timingSafeStringEqual(rawUser, stored.username)) {
+        const candidate = hashPassword(rawPass, stored.salt).hash;
+        if (!timingSafeHexEqual(candidate, stored.hash)) {
+          recordFailedAttempt(clientKey);
+          res.status(401).json({ error: 'Usuario o contraseña incorrectos.' });
+          return;
+        }
+        clearAttempts(clientKey);
+        const exp = Date.now() + TOKEN_TTL_MS;
+        const token = signSessionToken({
+          sub: stored.username,
+          jti: crypto.randomUUID(),
+          exp,
+          role: 'owner',
+          src: 'setup',
+        });
+        res.json({ token, username: stored.username, role: 'owner', source: 'setup', expiresAt: exp });
+        return;
+      }
     }
 
-    const userOk = timingSafeStringEqual(rawUser, stored.username);
-    const candidate = hashPassword(rawPass, stored.salt).hash;
-    const passOk = timingSafeHexEqual(candidate, stored.hash);
-
-    if (!userOk || !passOk) {
-      recordFailedAttempt(clientKey);
-      res.status(401).json({ error: 'Usuario o contraseña incorrectos.' });
-      return;
+    // 3. Check individual staff accounts stored in MySQL (panel_users)
+    const db = getPool();
+    if (db) {
+      try {
+        await ensureStaffTables(db);
+        const [rows] = await db.query(
+          `SELECT id, username, password_salt, password_hash, role, active
+           FROM \`panel_users\`
+           WHERE LOWER(username) = LOWER(?) LIMIT 1`,
+          [rawUser]
+        );
+        const staff = Array.isArray(rows) ? (rows[0] as StaffUserRow | undefined) : undefined;
+        if (staff) {
+          const candidate = hashPassword(rawPass, staff.password_salt).hash;
+          const passOk = timingSafeHexEqual(candidate, staff.password_hash);
+          if (!passOk) {
+            recordFailedAttempt(clientKey);
+            res.status(401).json({ error: 'Usuario o contraseña incorrectos.' });
+            return;
+          }
+          if (Number(staff.active) !== 1) {
+            res.status(403).json({
+              error: 'Tu cuenta está suspendida. Contacta al dueño de Galaxy Network.',
+            });
+            return;
+          }
+          await db.query(`UPDATE \`panel_users\` SET last_login_at = ? WHERE id = ?`, [
+            Date.now(),
+            staff.id,
+          ]);
+          clearAttempts(clientKey);
+          const exp = Date.now() + TOKEN_TTL_MS;
+          const token = signSessionToken({
+            sub: staff.username,
+            jti: crypto.randomUUID(),
+            exp,
+            role: 'staff',
+            src: 'db',
+            uid: staff.id,
+          });
+          res.json({
+            token,
+            username: staff.username,
+            role: 'staff',
+            source: 'db',
+            expiresAt: exp,
+          });
+          return;
+        }
+      } catch {
+        // Fall through to generic invalid credential response
+      }
     }
 
-    clearAttempts(clientKey);
-    const exp = Date.now() + TOKEN_TTL_MS;
-    const token = signSessionToken({
-      sub: stored.username,
-      jti: crypto.randomUUID(),
-      exp,
-      src: 'setup',
-    });
-    res.json({ token, username: stored.username, source: 'setup', expiresAt: exp });
+    recordFailedAttempt(clientKey);
+    res.status(401).json({ error: 'Usuario o contraseña incorrectos.' });
   });
 
   app.get('/api/auth/me', requireAuth, (req: AuthedRequest, res) => {
     res.json({
       username: req.admin?.sub || '',
-      source: req.admin?.src || 'setup',
+      role: req.admin?.role || 'staff',
+      source: req.admin?.src || 'db',
     });
   });
 
@@ -512,17 +854,10 @@ async function startServer() {
     res.json({ ok: true });
   });
 
-  app.post('/api/auth/password', requireAuth, (req: AuthedRequest, res) => {
-    if (getEnvAdmin()) {
-      res.status(400).json({
-        error: 'Las credenciales vienen de variables de entorno (ADMIN_USERNAME / ADMIN_PASSWORD). Actualízalas en Ajustes → Secrets.',
-      });
-      return;
-    }
-
-    const stored = readStoredAdmin();
-    if (!stored) {
-      res.status(404).json({ error: 'No se encontró una cuenta configurable.' });
+  app.post('/api/auth/password', requireAuth, async (req: AuthedRequest, res) => {
+    const admin = req.admin;
+    if (!admin) {
+      res.status(401).json({ error: 'No autenticado.' });
       return;
     }
 
@@ -536,24 +871,213 @@ async function startServer() {
       return;
     }
 
-    const candidate = hashPassword(currentPass, stored.salt).hash;
-    if (!timingSafeHexEqual(candidate, stored.hash)) {
-      res.status(401).json({ error: 'La contraseña actual no coincide.' });
+    if (admin.src === 'env') {
+      res.status(400).json({
+        error: 'Tu cuenta principal viene de ADMIN_USERNAME / ADMIN_PASSWORD en Railway. Cámbiala allí.',
+      });
       return;
     }
 
-    const { salt, hash } = hashPassword(nextPass);
-    writeStoredAdmin({
-      ...stored,
-      salt,
-      hash,
-    });
+    if (admin.src === 'setup') {
+      const stored = readStoredAdmin();
+      if (!stored) {
+        res.status(404).json({ error: 'No se encontró una cuenta configurable.' });
+        return;
+      }
+      const candidate = hashPassword(currentPass, stored.salt).hash;
+      if (!timingSafeHexEqual(candidate, stored.hash)) {
+        res.status(403).json({ error: 'La contraseña actual no coincide.' });
+        return;
+      }
+      const { salt, hash } = hashPassword(nextPass);
+      writeStoredAdmin({ ...stored, salt, hash });
+      res.json({ ok: true, message: 'Contraseña actualizada correctamente.' });
+      return;
+    }
 
-    res.json({ ok: true, message: 'Contraseña actualizada correctamente.' });
+    // Staff DB password update
+    const db = getPool();
+    if (!db || typeof admin.uid !== 'number') {
+      res.status(503).json({ error: 'No se pudo conectar con la base de datos.' });
+      return;
+    }
+    try {
+      await ensureStaffTables(db);
+      const [rows] = await db.query(
+        `SELECT id, password_salt, password_hash FROM \`panel_users\` WHERE id = ? LIMIT 1`,
+        [admin.uid]
+      );
+      const staff = Array.isArray(rows) ? (rows[0] as StaffUserRow | undefined) : undefined;
+      if (!staff) {
+        res.status(404).json({ error: 'Cuenta no encontrada.' });
+        return;
+      }
+      const candidate = hashPassword(currentPass, staff.password_salt).hash;
+      if (!timingSafeHexEqual(candidate, staff.password_hash)) {
+        res.status(403).json({ error: 'La contraseña actual no coincide.' });
+        return;
+      }
+      const { salt, hash } = hashPassword(nextPass);
+      await db.query(
+        `UPDATE \`panel_users\` SET password_salt = ?, password_hash = ? WHERE id = ?`,
+        [salt, hash, staff.id]
+      );
+      res.json({ ok: true, message: 'Tu contraseña se actualizó correctamente.' });
+    } catch {
+      res.status(500).json({ error: 'No se pudo actualizar la contraseña.' });
+    }
   });
 
-  // Protected AdvancedBan status endpoint
-  app.get('/api/punishments/status', requireAuth, async (_req, res) => {
+  // Owner-only: Team management (staff accounts & invite links)
+  app.get('/api/team', requireAuth, requireOwner, async (_req, res) => {
+    const db = getPool();
+    if (!db) {
+      res.status(503).json({ error: 'Configura MySQL para gestionar cuentas del equipo.' });
+      return;
+    }
+
+    try {
+      await ensureStaffTables(db);
+      const [userRows] = await db.query(
+        `SELECT id, username, role, active, created_at, last_login_at
+         FROM \`panel_users\`
+         ORDER BY created_at DESC`
+      );
+      const [inviteRows] = await db.query(
+        `SELECT id, label, created_by, created_at, expires_at, max_uses, uses_count, revoked
+         FROM \`panel_invites\`
+         ORDER BY created_at DESC
+         LIMIT 50`
+      );
+
+      res.json({
+        users: (Array.isArray(userRows) ? userRows : []).map((u) => {
+          const row = u as StaffUserRow;
+          return {
+            id: row.id,
+            username: row.username,
+            role: row.role,
+            active: Number(row.active) === 1,
+            createdAt: Number(row.created_at),
+            lastLoginAt: row.last_login_at ? Number(row.last_login_at) : null,
+          };
+        }),
+        invites: (Array.isArray(inviteRows) ? inviteRows : []).map((inv) => {
+          const row = inv as InviteRow;
+          return {
+            id: row.id,
+            label: row.label,
+            createdBy: row.created_by,
+            createdAt: Number(row.created_at),
+            expiresAt: Number(row.expires_at),
+            maxUses: Number(row.max_uses),
+            usesCount: Number(row.uses_count),
+            revoked: Number(row.revoked) === 1,
+          };
+        }),
+      });
+    } catch {
+      res.status(503).json({
+        error: 'No se pudieron crear o leer las tablas del equipo en MySQL.',
+      });
+    }
+  });
+
+  app.post('/api/team/invites', requireAuth, requireOwner, async (req: AuthedRequest, res) => {
+    const db = getPool();
+    if (!db) {
+      res.status(503).json({ error: 'Configura MySQL para crear invitaciones.' });
+      return;
+    }
+
+    const label =
+      typeof req.body?.label === 'string' ? req.body.label.trim().slice(0, 64) : '';
+    const rawHours = Number(req.body?.expiresInHours);
+    const expiresInHours =
+      Number.isFinite(rawHours) && rawHours >= 1 ? Math.min(Math.floor(rawHours), 720) : 72;
+    const rawMaxUses = Number(req.body?.maxUses);
+    const maxUses =
+      Number.isFinite(rawMaxUses) && rawMaxUses >= 1 ? Math.min(Math.floor(rawMaxUses), 50) : 1;
+
+    try {
+      await ensureStaffTables(db);
+      const rawToken = crypto.randomBytes(24).toString('base64url');
+      const tokenHash = hashToken(rawToken);
+      const now = Date.now();
+      const expiresAt = now + expiresInHours * 3600 * 1000;
+
+      const [result] = await db.query(
+        `INSERT INTO \`panel_invites\` (token_hash, label, created_by, created_at, expires_at, max_uses, uses_count, revoked)
+         VALUES (?, ?, ?, ?, ?, ?, 0, 0)`,
+        [tokenHash, label || 'Invitación de staff', req.admin?.sub || 'owner', now, expiresAt, maxUses]
+      );
+
+      res.status(201).json({
+        id: Number((result as mysql.ResultSetHeader).insertId),
+        token: rawToken,
+        label: label || 'Invitación de staff',
+        expiresAt,
+        maxUses,
+      });
+    } catch {
+      res.status(500).json({ error: 'No se pudo generar el enlace de invitación.' });
+    }
+  });
+
+  app.delete('/api/team/invites/:id', requireAuth, requireOwner, async (req, res) => {
+    const db = getPool();
+    const id = Number(req.params.id);
+    if (!db || !Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'Invitación no válida.' });
+      return;
+    }
+
+    try {
+      await ensureStaffTables(db);
+      await db.query(`UPDATE \`panel_invites\` SET revoked = 1 WHERE id = ?`, [id]);
+      res.json({ ok: true });
+    } catch {
+      res.status(500).json({ error: 'No se pudo revocar la invitación.' });
+    }
+  });
+
+  app.patch('/api/team/users/:id', requireAuth, requireOwner, async (req, res) => {
+    const db = getPool();
+    const id = Number(req.params.id);
+    const active = req.body?.active;
+    if (!db || !Number.isInteger(id) || id <= 0 || typeof active !== 'boolean') {
+      res.status(400).json({ error: 'Solicitud no válida.' });
+      return;
+    }
+
+    try {
+      await ensureStaffTables(db);
+      await db.query(`UPDATE \`panel_users\` SET active = ? WHERE id = ?`, [active ? 1 : 0, id]);
+      res.json({ ok: true });
+    } catch {
+      res.status(500).json({ error: 'No se pudo actualizar el estado del usuario.' });
+    }
+  });
+
+  app.delete('/api/team/users/:id', requireAuth, requireOwner, async (req, res) => {
+    const db = getPool();
+    const id = Number(req.params.id);
+    if (!db || !Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'Usuario no válido.' });
+      return;
+    }
+
+    try {
+      await ensureStaffTables(db);
+      await db.query(`DELETE FROM \`panel_users\` WHERE id = ?`, [id]);
+      res.json({ ok: true });
+    } catch {
+      res.status(500).json({ error: 'No se pudo eliminar el usuario.' });
+    }
+  });
+
+  // Owner-only AdvancedBan status check
+  app.get('/api/punishments/status', requireAuth, requireOwner, async (_req, res) => {
     const cfg = getDbConfig();
     if (!cfg.configured) {
       res.json({
@@ -580,7 +1104,7 @@ async function startServer() {
       res.json({
         configured: true,
         connected: true,
-        message: 'Conectado en modo solo lectura a la base de datos de AdvancedBan.',
+        message: 'Conectado a la base de datos de AdvancedBan.',
       });
     } catch {
       res.status(503).json({
@@ -592,7 +1116,7 @@ async function startServer() {
     }
   });
 
-  // Protected AdvancedBan punishments query endpoint
+  // Authenticated punishments query (owner + active staff)
   app.get('/api/punishments', requireAuth, async (req, res) => {
     const cfg = getDbConfig();
     if (!cfg.configured) {
