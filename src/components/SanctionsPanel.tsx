@@ -358,31 +358,67 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
   return (
     <div className="min-h-screen bg-[#070B14] text-[#EDF3FA] flex flex-col">
       <header className="sticky top-0 z-30 bg-[#070B14]/95 backdrop-blur-md border-b border-sky-200/[0.1]">
-        <div className="max-w-[1280px] mx-auto px-5 sm:px-8 h-16 flex items-center justify-between gap-4 sm:gap-6">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <img
-              src="/assets/aistudio/galaxy_transparent_e62c33fd.webp"
-              alt="Logo de Galaxy Network"
-              className="w-9 h-9 object-contain shrink-0 drop-shadow-[0_2px_10px_rgba(56,189,248,0.28)]"
-            />
-            <span className="font-display text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0">
-              Galaxy <span className="text-[#38BDF8]">Network</span>
-            </span>
-            <span aria-hidden="true" className="text-slate-600 hidden md:inline">
-              /
-            </span>
-            <span className="text-sm text-slate-400 truncate hidden md:inline">
-              Sanciones
-            </span>
+        <div className="max-w-[1280px] mx-auto px-4 sm:px-8">
+          <div className="h-14 md:h-16 flex items-center justify-between gap-4">
+            <div className="flex items-center gap-2.5 min-w-0 shrink-0">
+              <img
+                src="/assets/aistudio/galaxy_transparent_e62c33fd.webp"
+                alt="Logo de Galaxy Network"
+                className="w-8 h-8 sm:w-9 sm:h-9 object-contain shrink-0 drop-shadow-[0_2px_10px_rgba(56,189,248,0.28)]"
+              />
+              <span className="font-display text-base sm:text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0">
+                Galaxy <span className="text-[#38BDF8]">Network</span>
+              </span>
+              <span aria-hidden="true" className="text-slate-600 hidden lg:inline">
+                /
+              </span>
+              <span className="text-sm text-slate-400 truncate hidden lg:inline">
+                Sanciones
+              </span>
+            </div>
+
+            <nav aria-label="Secciones del panel" className="hidden md:flex items-center gap-1 lg:gap-2 overflow-x-auto">
+              {navTabs.map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`px-3 py-1.5 text-sm font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 min-h-[38px] ${
+                    activeTab === tab.id
+                      ? 'bg-[#141E33] text-[#7DD3FC]'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </nav>
+
+            <div className="flex items-center gap-3 shrink-0">
+              <span className="hidden lg:inline text-xs text-slate-400 whitespace-nowrap">
+                <span className="font-mono text-white">{session.username}</span> · {roleLabel}
+              </span>
+              <button
+                type="button"
+                onClick={onLogout}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border border-sky-200/[0.14] text-slate-200 hover:bg-white/[0.05] transition-colors cursor-pointer whitespace-nowrap shrink-0 min-h-[38px]"
+              >
+                <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">Salir</span>
+              </button>
+            </div>
           </div>
 
-          <nav aria-label="Secciones del panel" className="flex items-center gap-1 sm:gap-2 overflow-x-auto">
+          <nav
+            aria-label="Secciones del panel móvil"
+            className="flex md:hidden items-center gap-1.5 overflow-x-auto py-2 border-t border-sky-200/[0.08]"
+          >
             {navTabs.map((tab) => (
               <button
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`px-3 py-1.5 text-xs sm:text-sm font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 min-h-[38px] ${
+                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 min-h-[34px] ${
                   activeTab === tab.id
                     ? 'bg-[#141E33] text-[#7DD3FC]'
                     : 'text-slate-400 hover:text-white'
@@ -392,20 +428,6 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
               </button>
             ))}
           </nav>
-
-          <div className="flex items-center gap-3 shrink-0">
-            <span className="hidden lg:inline text-xs text-slate-400 whitespace-nowrap">
-              <span className="font-mono text-white">{session.username}</span> · {roleLabel}
-            </span>
-            <button
-              type="button"
-              onClick={onLogout}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border border-sky-200/[0.14] text-slate-200 hover:bg-white/[0.05] transition-colors cursor-pointer whitespace-nowrap shrink-0 min-h-[38px]"
-            >
-              <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">Salir</span>
-            </button>
-          </div>
         </div>
       </header>
 

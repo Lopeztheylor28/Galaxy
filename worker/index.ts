@@ -1315,13 +1315,69 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
         connected: true,
         message: 'Conectado a la base de datos de AdvancedBan vía Hyperdrive.',
       });
-    } catch {
+    } catch (err) {
+      const e = err as { code?: unknown; errno?: unknown; message?: unknown } | null;
+      const code =
+        typeof e?.code === 'string'
+          ? e.code
+          : typeof e?.errno === 'number'
+            ? String(e.errno)
+            : 'UNKNOWN';
+      const rawMsg = typeof e?.message === 'string' ? e.message : '';
+      let message =
+        'No se pudo leer la tabla de AdvancedBan. Verifica la configuración de Hyperdrive y acceso remoto MySQL.';
+
+      if (code === 'ER_NO_SUCH_TABLE' || code === '1146') {
+        let foundHint = '';
+        try {
+          const tables = await withDb(env, async (conn) => {
+            const [rows] = await conn.query('SHOW TABLES');
+            if (!Array.isArray(rows)) return [];
+            return rows
+              .map((r) => Object.values(r as Record<string, unknown>)[0])
+              .filter((v): v is string => typeof v === 'string')
+              .slice(0, 12);
+          });
+          if (tables && tables.length > 0) {
+            foundHint = ` Tablas encontradas: ${tables.join(', ')}.`;
+          } else {
+            foundHint = ' La base de datos no tiene ninguna tabla todavía.';
+          }
+        } catch {
+          // Ignore secondary diagnostic failure
+        }
+        message = `La tabla "${getTableNames(env).activeTable}" no existe en esa base de datos.${foundHint}`;
+      } else if (code === 'ER_ACCESS_DENIED_ERROR' || code === '1045') {
+        message = 'MySQL rechazó el usuario o contraseña configurados en Hyperdrive.';
+      } else if (code === 'ER_BAD_DB_ERROR' || code === '1049') {
+        message = 'El nombre de la base de datos en Hyperdrive no existe en el servidor MySQL.';
+      } else if (
+        code === 'ECONNREFUSED' ||
+        code === 'ETIMEDOUT' ||
+        code === 'ENOTFOUND' ||
+        /timeout|refused|connect/i.test(rawMsg)
+      ) {
+        message =
+          'Hyperdrive no pudo conectarse al servidor MySQL (revisa host, puerto 3306 y acceso remoto).';
+      } else if (/tls|ssl|cert/i.test(rawMsg)) {
+        message =
+          'Error de TLS/SSL entre Hyperdrive y MySQL. Revisa el modo SSL en la configuración de Hyperdrive.';
+      } else if (rawMsg) {
+        const safeSnippet = rawMsg
+          .replace(/(password|pwd)=[^&\s;]*/gi, '$1=***')
+          .replace(/mysql:\/\/[^\s]+/gi, 'mysql://***')
+          .slice(0, 140);
+        message = `Error de conexión (${code}): ${safeSnippet}`;
+      } else {
+        message = `No se pudo leer la tabla de AdvancedBan (código: ${code}).`;
+      }
+
       return jsonResponse(
         {
           configured: true,
           connected: false,
-          message:
-            'No se pudo leer la tabla de AdvancedBan. Verifica la configuración de Hyperdrive y acceso remoto MySQL.',
+          errorCode: code,
+          message,
         },
         503
       );
