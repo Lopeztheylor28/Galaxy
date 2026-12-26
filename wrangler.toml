@@ -1,0 +1,27 @@
+name = "galaxy-network-panel"
+main = "./worker/index.ts"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat"]
+
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*"]
+
+# Descomenta este bloque y pega el ID que te dé Cloudflare al crear tu Hyperdrive MySQL
+# (con el caché DESACTIVADO para que sanciones, desbloqueos y auditoría sean en vivo):
+#
+# [[hyperdrive]]
+# binding = "HYPERDRIVE"
+# id = "PEGA_AQUI_TU_HYPERDRIVE_ID"
+
+# Opcional: prefijo de tablas de AdvancedBan (déjalo vacío si no usas prefijo)
+# [vars]
+# ADVANCEDBAN_TABLE_PREFIX = ""
+
+# IMPORTANTE: NO pongas contraseñas aquí.
+# Configura estos 3 secretos en Cloudflare Dashboard -> Worker -> Settings -> Variables and Secrets:
+#   - ADMIN_USERNAME
+#   - ADMIN_PASSWORD
+#   - SESSION_SECRET (cadena aleatoria de al menos 16 caracteres)
