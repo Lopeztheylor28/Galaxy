@@ -9,12 +9,11 @@ binding = "ASSETS"
 not_found_handling = "single-page-application"
 run_worker_first = ["/api/*"]
 
-# Descomenta este bloque y pega el ID que te dé Cloudflare al crear tu Hyperdrive MySQL
-# (con el caché DESACTIVADO para que sanciones, desbloqueos y auditoría sean en vivo):
-#
-# [[hyperdrive]]
-# binding = "HYPERDRIVE"
-# id = "PEGA_AQUI_TU_HYPERDRIVE_ID"
+# Enlace Hyperdrive hacia tu MySQL de NexoHost
+# (Asegúrate de tener Query caching desactivado en Cloudflare -> Hyperdrive)
+[[hyperdrive]]
+binding = "HYPERDRIVE"
+id = "13347ec27179411ebaebfd6f7a027bb5"
 
 # Opcional: prefijo de tablas de AdvancedBan (déjalo vacío si no usas prefijo)
 # [vars]
