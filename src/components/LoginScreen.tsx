@@ -185,8 +185,25 @@ export function LoginScreen({ initialNotice = '', onAuthenticated }: LoginScreen
   };
 
   return (
-    <div className="min-h-screen bg-[#070612] grid grid-cols-1 lg:grid-cols-12">
-      <div className="hidden lg:block lg:col-span-6 relative overflow-hidden border-r border-violet-200/[0.1]">
+    <div className="min-h-screen bg-[#070612] relative grid grid-cols-1 lg:grid-cols-12 overflow-hidden">
+      {/* Mobile top atmospheric backdrop that smoothly dissolves downward into #070612 */}
+      <div
+        aria-hidden="true"
+        className="lg:hidden absolute inset-x-0 top-0 h-[440px] pointer-events-none overflow-hidden"
+      >
+        <MediaImage
+          src={GATE_IMAGE}
+          alt=""
+          fallbackTitle=""
+          loading="eager"
+          className="absolute inset-0 w-full h-full object-cover"
+        />
+        <div className="absolute inset-0 bg-[linear-gradient(to_bottom,rgba(7,6,18,0.32)_0%,rgba(11,7,28,0.68)_55%,#070612_100%)]" />
+        <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_30%,rgba(168,85,247,0.22),transparent_60%)]" />
+      </div>
+
+      {/* Desktop left visual column dissolving seamlessly into right login panel */}
+      <div className="hidden lg:block lg:col-span-6 relative overflow-hidden">
         <MediaImage
           src={GATE_IMAGE}
           alt="Ciudadela nocturna de Galaxy Network"
@@ -196,11 +213,15 @@ export function LoginScreen({ initialNotice = '', onAuthenticated }: LoginScreen
         />
         <div
           aria-hidden="true"
-          className="absolute inset-0 bg-gradient-to-t from-[#070612] via-[#0B071C]/75 to-[#070612]/45"
+          className="absolute inset-0 bg-gradient-to-t from-[#070612] via-[#0B071C]/55 to-[#070612]/40"
         />
         <div
           aria-hidden="true"
-          className="absolute inset-0 bg-[radial-gradient(circle_at_50%_46%,rgba(168,85,247,0.18),transparent_55%)]"
+          className="absolute inset-0 bg-[linear-gradient(to_right,transparent_40%,rgba(7,6,18,0.5)_70%,#070612_100%)]"
+        />
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 bg-[radial-gradient(circle_at_48%_46%,rgba(168,85,247,0.2),transparent_55%)]"
         />
         <div className="relative z-10 h-full flex flex-col justify-between p-12">
           <p className="font-display text-lg font-bold tracking-tight text-white">
@@ -208,7 +229,7 @@ export function LoginScreen({ initialNotice = '', onAuthenticated }: LoginScreen
             <span className="text-[#38BDF8]">Network</span>
           </p>
 
-          <div className="flex flex-col items-center text-center my-auto py-8">
+          <div className="flex flex-col items-center text-center my-auto py-8 pr-6">
             <img
               src={GALAXY_LOGO}
               alt="GalaxyMC"
@@ -229,18 +250,18 @@ export function LoginScreen({ initialNotice = '', onAuthenticated }: LoginScreen
         </div>
       </div>
 
-      <div className="lg:col-span-6 flex items-center justify-center px-5 py-12 sm:px-10">
+      <div className="relative z-10 lg:col-span-6 flex items-center justify-center px-5 py-12 sm:px-10">
         <div className="w-full max-w-md">
           <div className="lg:hidden flex flex-col items-center text-center mb-8">
             <img
               src={GALAXY_LOGO}
               alt="Logo de GalaxyMC"
-              className="w-48 h-auto object-contain drop-shadow-[0_10px_26px_rgba(168,85,247,0.3)] mb-2"
+              className="w-52 h-auto object-contain drop-shadow-[0_12px_28px_rgba(168,85,247,0.34)] mb-2"
             />
-            <p className="text-sm text-slate-400">Panel privado de sanciones</p>
+            <p className="text-sm text-slate-300">Panel privado de sanciones</p>
           </div>
 
-          <div className="bg-[#0F0B1F] border border-violet-200/[0.12] rounded-lg p-7 sm:p-8">
+          <div className="bg-[#0F0B1F]/90 backdrop-blur-md border border-violet-200/[0.12] rounded-lg p-7 sm:p-8 shadow-[0_20px_60px_rgba(0,0,0,0.45)]">
             <div className="flex items-center gap-2.5 text-[#7DD3FC] mb-3">
               {mode === 'register' ? (
                 <UserPlus className="w-4 h-4" aria-hidden="true" />
