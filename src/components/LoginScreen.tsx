@@ -15,7 +15,7 @@ interface LoginScreenProps {
 }
 
 const GATE_IMAGE = '/src/assets/images/hero_galaxy_spawn_1797615834464.jpg';
-const GALAXY_LOGO = '/assets/aistudio/galaxy_transparent_e62c33fd.webp';
+const GALAXY_LOGO = '/assets/aistudio/galaxy_logo_eea1c28f.png';
 
 function clearInviteFromUrl() {
   try {
@@ -185,8 +185,8 @@ export function LoginScreen({ initialNotice = '', onAuthenticated }: LoginScreen
   };
 
   return (
-    <div className="min-h-screen bg-[#070B14] grid grid-cols-1 lg:grid-cols-12">
-      <div className="hidden lg:block lg:col-span-6 relative overflow-hidden border-r border-sky-200/[0.1]">
+    <div className="min-h-screen bg-[#070612] grid grid-cols-1 lg:grid-cols-12">
+      <div className="hidden lg:block lg:col-span-6 relative overflow-hidden border-r border-violet-200/[0.1]">
         <MediaImage
           src={GATE_IMAGE}
           alt="Ciudadela nocturna de Galaxy Network"
@@ -196,20 +196,25 @@ export function LoginScreen({ initialNotice = '', onAuthenticated }: LoginScreen
         />
         <div
           aria-hidden="true"
-          className="absolute inset-0 bg-gradient-to-t from-[#070B14] via-[#070B14]/70 to-[#070B14]/40"
+          className="absolute inset-0 bg-gradient-to-t from-[#070612] via-[#0B071C]/75 to-[#070612]/45"
+        />
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 bg-[radial-gradient(circle_at_50%_46%,rgba(168,85,247,0.18),transparent_55%)]"
         />
         <div className="relative z-10 h-full flex flex-col justify-between p-12">
           <p className="font-display text-lg font-bold tracking-tight text-white">
-            Galaxy <span className="text-[#38BDF8]">Network</span>
+            <span className="text-[#D8B4FE]">Galaxy</span>{' '}
+            <span className="text-[#38BDF8]">Network</span>
           </p>
 
           <div className="flex flex-col items-center text-center my-auto py-8">
             <img
               src={GALAXY_LOGO}
-              alt="Galaxy Network"
-              className="w-60 xl:w-72 h-auto object-contain drop-shadow-[0_12px_32px_rgba(14,165,233,0.35)] mb-6"
+              alt="GalaxyMC"
+              className="w-72 xl:w-80 h-auto object-contain drop-shadow-[0_14px_34px_rgba(168,85,247,0.34)] mb-6"
             />
-            <p className="text-sm text-[#7DD3FC] font-medium mb-2">
+            <p className="text-sm text-[#C084FC] font-medium mb-2">
               Acceso privado · Solo equipo autorizado
             </p>
             <h1 className="font-display text-3xl xl:text-4xl font-bold leading-tight text-white mb-3">
@@ -229,13 +234,13 @@ export function LoginScreen({ initialNotice = '', onAuthenticated }: LoginScreen
           <div className="lg:hidden flex flex-col items-center text-center mb-8">
             <img
               src={GALAXY_LOGO}
-              alt="Logo de Galaxy Network"
-              className="w-36 h-auto object-contain drop-shadow-[0_8px_24px_rgba(14,165,233,0.3)] mb-2"
+              alt="Logo de GalaxyMC"
+              className="w-48 h-auto object-contain drop-shadow-[0_10px_26px_rgba(168,85,247,0.3)] mb-2"
             />
             <p className="text-sm text-slate-400">Panel privado de sanciones</p>
           </div>
 
-          <div className="bg-[#0E1525] border border-sky-200/[0.12] rounded-lg p-7 sm:p-8">
+          <div className="bg-[#0F0B1F] border border-violet-200/[0.12] rounded-lg p-7 sm:p-8">
             <div className="flex items-center gap-2.5 text-[#7DD3FC] mb-3">
               {mode === 'register' ? (
                 <UserPlus className="w-4 h-4" aria-hidden="true" />
@@ -264,18 +269,18 @@ export function LoginScreen({ initialNotice = '', onAuthenticated }: LoginScreen
               {mode === 'register'
                 ? 'Elige tu usuario y contraseña. La próxima vez que abras el enlace del panel entrarás directamente con Inicio de sesión.'
                 : mode === 'setup'
-                  ? 'Crea la cuenta inicial de dueño o configura ADMIN_USERNAME y ADMIN_PASSWORD en Railway.'
+                  ? 'Crea la cuenta inicial de dueño o configura ADMIN_USERNAME y ADMIN_PASSWORD en Cloudflare.'
                   : 'Introduce tu usuario y contraseña para entrar al registro de sanciones.'}
             </p>
 
             {infoNotice && !errorMsg && (
-              <p className="mb-5 text-sm text-[#BAE6FD] bg-[#070B14] border border-[#38BDF8]/30 rounded-md px-3.5 py-2.5">
+              <p className="mb-5 text-sm text-[#E9D5FF] bg-[#070612] border border-[#A855F7]/30 rounded-md px-3.5 py-2.5">
                 {infoNotice}
               </p>
             )}
 
             {checkingState ? (
-              <div className="py-10 flex items-center justify-center text-[#38BDF8]">
+              <div className="py-10 flex items-center justify-center text-[#A855F7]">
                 <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
               </div>
             ) : (
@@ -295,7 +300,7 @@ export function LoginScreen({ initialNotice = '', onAuthenticated }: LoginScreen
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
                     placeholder={isRegistration ? 'TuNickMC' : 'Tu usuario'}
-                    className="w-full px-3.5 py-2.5 text-sm bg-[#070B14] border border-sky-200/[0.14] rounded-md text-white placeholder:text-slate-500 focus:border-[#38BDF8] transition-colors"
+                    className="w-full px-3.5 py-2.5 text-sm bg-[#070612] border border-violet-200/[0.14] rounded-md text-white placeholder:text-slate-500 focus:border-[#A855F7] transition-colors"
                   />
                 </div>
 
@@ -315,7 +320,7 @@ export function LoginScreen({ initialNotice = '', onAuthenticated }: LoginScreen
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder={isRegistration ? 'Mínimo 8 caracteres' : '••••••••'}
-                      className="w-full pl-3.5 pr-11 py-2.5 text-sm bg-[#070B14] border border-sky-200/[0.14] rounded-md text-white placeholder:text-slate-500 focus:border-[#38BDF8] transition-colors"
+                      className="w-full pl-3.5 pr-11 py-2.5 text-sm bg-[#070612] border border-violet-200/[0.14] rounded-md text-white placeholder:text-slate-500 focus:border-[#A855F7] transition-colors"
                     />
                     <button
                       type="button"
@@ -348,7 +353,7 @@ export function LoginScreen({ initialNotice = '', onAuthenticated }: LoginScreen
                       value={confirmPassword}
                       onChange={(e) => setConfirmPassword(e.target.value)}
                       placeholder="Repite la contraseña"
-                      className="w-full px-3.5 py-2.5 text-sm bg-[#070B14] border border-sky-200/[0.14] rounded-md text-white placeholder:text-slate-500 focus:border-[#38BDF8] transition-colors"
+                      className="w-full px-3.5 py-2.5 text-sm bg-[#070612] border border-violet-200/[0.14] rounded-md text-white placeholder:text-slate-500 focus:border-[#A855F7] transition-colors"
                     />
                   </div>
                 )}
@@ -362,7 +367,7 @@ export function LoginScreen({ initialNotice = '', onAuthenticated }: LoginScreen
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold rounded-md bg-[#38BDF8] text-[#06101B] hover:bg-[#7DD3FC] disabled:opacity-60 transition-colors cursor-pointer min-h-[44px] mt-2"
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold rounded-md bg-gradient-to-r from-[#9333EA] to-[#0284C7] text-white hover:from-[#A855F7] hover:to-[#0EA5E9] disabled:opacity-60 transition-colors cursor-pointer min-h-[44px] mt-2"
                 >
                   {submitting ? (
                     <>
@@ -387,7 +392,7 @@ export function LoginScreen({ initialNotice = '', onAuthenticated }: LoginScreen
                       setInviteToken('');
                       setErrorMsg('');
                     }}
-                    className="w-full text-center text-xs text-slate-400 hover:text-[#7DD3FC] pt-2 cursor-pointer"
+                    className="w-full text-center text-xs text-slate-400 hover:text-[#D8B4FE] pt-2 cursor-pointer"
                   >
                     ¿Ya tienes cuenta? Inicia sesión aquí
                   </button>

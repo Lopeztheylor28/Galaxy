@@ -237,7 +237,7 @@ export function TeamTab({ token, onUnauthorized }: TeamTabProps) {
 
   return (
     <div className="space-y-8">
-      <div className="pb-6 border-b border-sky-200/[0.1]">
+      <div className="pb-6 border-b border-violet-200/[0.1]">
         <h1 className="font-display text-2xl sm:text-3xl font-bold text-white">
           Equipo y accesos de staff
         </h1>
@@ -247,17 +247,17 @@ export function TeamTab({ token, onUnauthorized }: TeamTabProps) {
       </div>
 
       {errorMsg && (
-        <p role="alert" className="text-sm text-red-300 bg-[#0E1525] border border-red-400/25 rounded-md px-4 py-3">
+        <p role="alert" className="text-sm text-red-300 bg-[#0F0B1F] border border-red-400/25 rounded-md px-4 py-3">
           {errorMsg}
         </p>
       )}
 
       <form
         onSubmit={handleCreateInvite}
-        className="bg-[#0E1525] border border-sky-200/[0.1] rounded-lg p-6 space-y-4"
+        className="bg-[#0F0B1F] border border-violet-200/[0.1] rounded-lg p-6 space-y-4"
       >
         <div className="flex items-center gap-2 text-white">
-          <Link2 className="w-4 h-4 text-[#38BDF8]" aria-hidden="true" />
+          <Link2 className="w-4 h-4 text-[#A855F7]" aria-hidden="true" />
           <h2 className="font-display text-lg font-semibold">Generar enlace de invitación</h2>
         </div>
 
@@ -273,7 +273,7 @@ export function TeamTab({ token, onUnauthorized }: TeamTabProps) {
               onChange={(e) => setLabel(e.target.value)}
               placeholder="Ej. Socio / Mano derecha"
               maxLength={64}
-              className="w-full px-3.5 py-2.5 text-sm bg-[#070B14] border border-sky-200/[0.14] rounded-md text-white placeholder:text-slate-500 focus:border-[#38BDF8]"
+              className="w-full px-3.5 py-2.5 text-sm bg-[#070612] border border-violet-200/[0.14] rounded-md text-white placeholder:text-slate-500 focus:border-[#A855F7]"
             />
           </div>
 
@@ -285,10 +285,10 @@ export function TeamTab({ token, onUnauthorized }: TeamTabProps) {
               id="invite-role"
               value={targetRole}
               onChange={(e) => setTargetRole(e.target.value as 'senior' | 'staff')}
-              className="w-full px-3 py-2.5 text-sm bg-[#070B14] border border-sky-200/[0.14] rounded-md text-white focus:border-[#38BDF8]"
+              className="w-full px-3 py-2.5 text-sm bg-[#070612] border border-violet-200/[0.14] rounded-md text-white focus:border-[#A855F7]"
             >
-              <option value="staff" className="bg-[#0E1525]">Staff (solo ver)</option>
-              <option value="senior" className="bg-[#0E1525]">Encargado (sancionar)</option>
+              <option value="staff" className="bg-[#0F0B1F]">Staff (solo ver)</option>
+              <option value="senior" className="bg-[#0F0B1F]">Encargado (sancionar)</option>
             </select>
           </div>
 
@@ -300,12 +300,12 @@ export function TeamTab({ token, onUnauthorized }: TeamTabProps) {
               id="invite-exp"
               value={expiresInHours}
               onChange={(e) => setExpiresInHours(e.target.value)}
-              className="w-full px-3 py-2.5 text-sm bg-[#070B14] border border-sky-200/[0.14] rounded-md text-white focus:border-[#38BDF8]"
+              className="w-full px-3 py-2.5 text-sm bg-[#070612] border border-violet-200/[0.14] rounded-md text-white focus:border-[#A855F7]"
             >
-              <option value="24" className="bg-[#0E1525]">24 h</option>
-              <option value="72" className="bg-[#0E1525]">3 días</option>
-              <option value="168" className="bg-[#0E1525]">7 días</option>
-              <option value="720" className="bg-[#0E1525]">30 días</option>
+              <option value="24" className="bg-[#0F0B1F]">24 h</option>
+              <option value="72" className="bg-[#0F0B1F]">3 días</option>
+              <option value="168" className="bg-[#0F0B1F]">7 días</option>
+              <option value="720" className="bg-[#0F0B1F]">30 días</option>
             </select>
           </div>
 
@@ -317,11 +317,11 @@ export function TeamTab({ token, onUnauthorized }: TeamTabProps) {
               id="invite-uses"
               value={maxUses}
               onChange={(e) => setMaxUses(e.target.value)}
-              className="w-full px-3 py-2.5 text-sm bg-[#070B14] border border-sky-200/[0.14] rounded-md text-white focus:border-[#38BDF8]"
+              className="w-full px-3 py-2.5 text-sm bg-[#070612] border border-violet-200/[0.14] rounded-md text-white focus:border-[#A855F7]"
             >
-              <option value="1" className="bg-[#0E1525]">1 uso (recomendado)</option>
-              <option value="5" className="bg-[#0E1525]">5 usos</option>
-              <option value="10" className="bg-[#0E1525]">10 usos</option>
+              <option value="1" className="bg-[#0F0B1F]">1 uso (recomendado)</option>
+              <option value="5" className="bg-[#0F0B1F]">5 usos</option>
+              <option value="10" className="bg-[#0F0B1F]">10 usos</option>
             </select>
           </div>
         </div>
@@ -329,7 +329,7 @@ export function TeamTab({ token, onUnauthorized }: TeamTabProps) {
         <button
           type="submit"
           disabled={creating}
-          className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-md bg-[#38BDF8] text-[#06101B] hover:bg-[#7DD3FC] disabled:opacity-60 transition-colors cursor-pointer"
+          className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-md bg-gradient-to-r from-[#9333EA] to-[#0284C7] text-white hover:from-[#A855F7] hover:to-[#0EA5E9] disabled:opacity-60 transition-colors cursor-pointer"
         >
           {creating ? (
             <>
@@ -342,18 +342,18 @@ export function TeamTab({ token, onUnauthorized }: TeamTabProps) {
         </button>
 
         {createdUrl && (
-          <div className="mt-4 p-4 rounded-md bg-[#070B14] border border-[#38BDF8]/35 space-y-2">
+          <div className="mt-4 p-4 rounded-md bg-[#070612] border border-[#A855F7]/35 space-y-2">
             <p className="text-xs text-[#7DD3FC] font-medium">
               Enlace listo (copia y envíaselo a tu staff; no volverá a mostrarse completo por seguridad):
             </p>
             <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-              <code className="flex-1 text-xs font-mono text-white break-all bg-[#0E1525] px-3 py-2 rounded border border-sky-200/[0.1]">
+              <code className="flex-1 text-xs font-mono text-white break-all bg-[#0F0B1F] px-3 py-2 rounded border border-violet-200/[0.1]">
                 {createdUrl}
               </code>
               <button
                 type="button"
                 onClick={handleCopyInvite}
-                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold rounded bg-[#38BDF8] text-[#06101B] hover:bg-[#7DD3FC] cursor-pointer whitespace-nowrap shrink-0"
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold rounded bg-gradient-to-r from-[#9333EA] to-[#0284C7] text-white hover:from-[#A855F7] hover:to-[#0EA5E9] cursor-pointer whitespace-nowrap shrink-0"
               >
                 {copiedUrl ? (
                   <>
@@ -372,15 +372,15 @@ export function TeamTab({ token, onUnauthorized }: TeamTabProps) {
         )}
       </form>
 
-      <div className="bg-[#0E1525] border border-sky-200/[0.1] rounded-lg overflow-hidden">
-        <div className="px-6 py-4 border-b border-sky-200/[0.08]">
+      <div className="bg-[#0F0B1F] border border-violet-200/[0.1] rounded-lg overflow-hidden">
+        <div className="px-6 py-4 border-b border-violet-200/[0.08]">
           <h2 className="font-display text-lg font-semibold text-white">
             Staff registrado ({users.length})
           </h2>
         </div>
 
         {loading ? (
-          <div className="p-8 flex items-center justify-center text-[#38BDF8]">
+          <div className="p-8 flex items-center justify-center text-[#A855F7]">
             <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
           </div>
         ) : users.length === 0 ? (
@@ -391,7 +391,7 @@ export function TeamTab({ token, onUnauthorized }: TeamTabProps) {
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-sm">
               <thead>
-                <tr className="border-b border-sky-200/[0.08] text-xs text-slate-400">
+                <tr className="border-b border-violet-200/[0.08] text-xs text-slate-400">
                   <th className="py-3 px-6 font-medium">Usuario</th>
                   <th className="py-3 px-4 font-medium">Rango</th>
                   <th className="py-3 px-4 font-medium">Estado</th>
@@ -399,7 +399,7 @@ export function TeamTab({ token, onUnauthorized }: TeamTabProps) {
                   <th className="py-3 px-6 font-medium text-right">Acciones</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-sky-200/[0.06]">
+              <tbody className="divide-y divide-violet-200/[0.06]">
                 {users.map((user) => (
                   <tr key={user.id} className="hover:bg-white/[0.02]">
                     <td className="py-3.5 px-6 font-medium text-white whitespace-nowrap">
@@ -412,10 +412,10 @@ export function TeamTab({ token, onUnauthorized }: TeamTabProps) {
                         onChange={(e) =>
                           handleChangeRole(user, e.target.value as 'senior' | 'staff')
                         }
-                        className="px-2.5 py-1.5 text-xs font-medium bg-[#070B14] border border-sky-200/[0.14] rounded text-slate-200 focus:border-[#38BDF8]"
+                        className="px-2.5 py-1.5 text-xs font-medium bg-[#070612] border border-violet-200/[0.14] rounded text-slate-200 focus:border-[#A855F7]"
                       >
-                        <option value="staff" className="bg-[#0E1525]">Staff (solo ver)</option>
-                        <option value="senior" className="bg-[#0E1525]">Encargado (sancionar)</option>
+                        <option value="staff" className="bg-[#0F0B1F]">Staff (solo ver)</option>
+                        <option value="senior" className="bg-[#0F0B1F]">Encargado (sancionar)</option>
                       </select>
                     </td>
                     <td className="py-3.5 px-4 whitespace-nowrap text-xs">
@@ -431,7 +431,7 @@ export function TeamTab({ token, onUnauthorized }: TeamTabProps) {
                         <button
                           type="button"
                           onClick={() => handleToggleUser(user)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded border border-sky-200/[0.12] text-slate-200 hover:bg-white/[0.05] cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded border border-violet-200/[0.12] text-slate-200 hover:bg-white/[0.05] cursor-pointer"
                         >
                           {user.active ? (
                             <>
@@ -463,8 +463,8 @@ export function TeamTab({ token, onUnauthorized }: TeamTabProps) {
         )}
       </div>
 
-      <div className="bg-[#0E1525] border border-sky-200/[0.1] rounded-lg overflow-hidden">
-        <div className="px-6 py-4 border-b border-sky-200/[0.08]">
+      <div className="bg-[#0F0B1F] border border-violet-200/[0.1] rounded-lg overflow-hidden">
+        <div className="px-6 py-4 border-b border-violet-200/[0.08]">
           <h2 className="font-display text-lg font-semibold text-white">
             Historial de invitaciones ({invites.length})
           </h2>
@@ -478,7 +478,7 @@ export function TeamTab({ token, onUnauthorized }: TeamTabProps) {
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-sm">
               <thead>
-                <tr className="border-b border-sky-200/[0.08] text-xs text-slate-400">
+                <tr className="border-b border-violet-200/[0.08] text-xs text-slate-400">
                   <th className="py-3 px-6 font-medium">Nota</th>
                   <th className="py-3 px-4 font-medium">Rango</th>
                   <th className="py-3 px-4 font-medium">Usos</th>
@@ -487,7 +487,7 @@ export function TeamTab({ token, onUnauthorized }: TeamTabProps) {
                   <th className="py-3 px-6 font-medium text-right">Acción</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-sky-200/[0.06]">
+              <tbody className="divide-y divide-violet-200/[0.06]">
                 {invites.map((inv) => {
                   const status = getInviteStatus(inv);
                   const canRevoke = !inv.revoked && inv.usesCount < inv.maxUses && inv.expiresAt > Date.now();

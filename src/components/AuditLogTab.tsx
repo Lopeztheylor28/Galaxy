@@ -186,7 +186,7 @@ export function AuditLogTab({ token, onUnauthorized }: AuditLogTabProps) {
 
   return (
     <div className="space-y-8">
-      <div className="pb-6 border-b border-sky-200/[0.1]">
+      <div className="pb-6 border-b border-violet-200/[0.1]">
         <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-white">
           Registro de auditoría
         </h1>
@@ -195,7 +195,7 @@ export function AuditLogTab({ token, onUnauthorized }: AuditLogTabProps) {
         </p>
       </div>
 
-      <div className="grid grid-cols-2 sm:grid-cols-5 border-y border-sky-200/[0.1] divide-y sm:divide-y-0 sm:divide-x divide-sky-200/[0.1]">
+      <div className="grid grid-cols-2 sm:grid-cols-5 border-y border-violet-200/[0.1] divide-y sm:divide-y-0 sm:divide-x divide-violet-200/[0.1]">
         {[
           { label: 'Total eventos', value: counts.total },
           { label: 'Sanciones', value: counts.sanctions },
@@ -224,7 +224,7 @@ export function AuditLogTab({ token, onUnauthorized }: AuditLogTabProps) {
             onChange={(e) => setSearchInput(e.target.value)}
             placeholder="Buscar admin, jugador o detalle..."
             aria-label="Buscar en registro de auditoría"
-            className="w-full pl-10 pr-4 py-2.5 text-sm bg-[#0E1525] border border-sky-200/[0.12] rounded-md text-white placeholder:text-slate-500 focus:border-[#38BDF8] transition-colors"
+            className="w-full pl-10 pr-4 py-2.5 text-sm bg-[#0F0B1F] border border-violet-200/[0.12] rounded-md text-white placeholder:text-slate-500 focus:border-[#A855F7] transition-colors"
           />
         </div>
 
@@ -232,7 +232,7 @@ export function AuditLogTab({ token, onUnauthorized }: AuditLogTabProps) {
           <div
             role="tablist"
             aria-label="Filtrar por categoría"
-            className="inline-flex items-center p-1 bg-[#0E1525] border border-sky-200/[0.1] rounded-md overflow-x-auto"
+            className="inline-flex items-center p-1 bg-[#0F0B1F] border border-violet-200/[0.1] rounded-md overflow-x-auto"
           >
             {(
               [
@@ -254,7 +254,7 @@ export function AuditLogTab({ token, onUnauthorized }: AuditLogTabProps) {
                 }}
                 className={`px-3 py-1.5 text-xs font-medium rounded transition-colors cursor-pointer whitespace-nowrap min-h-[34px] ${
                   categoryFilter === tab.id
-                    ? 'bg-[#141E33] text-[#7DD3FC]'
+                    ? 'bg-[#221842] text-[#D8B4FE]'
                     : 'text-slate-400 hover:text-white'
                 }`}
               >
@@ -270,18 +270,18 @@ export function AuditLogTab({ token, onUnauthorized }: AuditLogTabProps) {
               setRoleFilter(e.target.value as AuditRoleFilter);
               setPage(1);
             }}
-            className="px-3 py-2 text-xs font-medium bg-[#0E1525] border border-sky-200/[0.12] rounded-md text-slate-200 focus:border-[#38BDF8] min-h-[40px]"
+            className="px-3 py-2 text-xs font-medium bg-[#0F0B1F] border border-violet-200/[0.12] rounded-md text-slate-200 focus:border-[#A855F7] min-h-[40px]"
           >
-            <option value="all" className="bg-[#0E1525]">Todos los rangos</option>
-            <option value="owner" className="bg-[#0E1525]">Dueño</option>
-            <option value="senior" className="bg-[#0E1525]">Encargado</option>
+            <option value="all" className="bg-[#0F0B1F]">Todos los rangos</option>
+            <option value="owner" className="bg-[#0F0B1F]">Dueño</option>
+            <option value="senior" className="bg-[#0F0B1F]">Encargado</option>
           </select>
 
           <button
             type="button"
             onClick={() => setRefreshTick((t) => t + 1)}
             aria-label="Actualizar auditoría"
-            className="inline-flex items-center justify-center w-10 h-10 rounded-md border border-sky-200/[0.12] bg-[#0E1525] text-slate-300 hover:text-white hover:bg-[#141E33] transition-colors cursor-pointer"
+            className="inline-flex items-center justify-center w-10 h-10 rounded-md border border-violet-200/[0.12] bg-[#0F0B1F] text-slate-300 hover:text-white hover:bg-[#1B1433] transition-colors cursor-pointer"
           >
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
           </button>
@@ -290,7 +290,7 @@ export function AuditLogTab({ token, onUnauthorized }: AuditLogTabProps) {
             <button
               type="button"
               onClick={() => exportAuditLogsCsv(items)}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border border-sky-200/[0.12] bg-[#0E1525] text-slate-200 hover:bg-[#141E33] transition-colors cursor-pointer whitespace-nowrap min-h-[40px]"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border border-violet-200/[0.12] bg-[#0F0B1F] text-slate-200 hover:bg-[#1B1433] transition-colors cursor-pointer whitespace-nowrap min-h-[40px]"
             >
               <Download className="w-3.5 h-3.5" aria-hidden="true" />
               Exportar CSV
@@ -299,20 +299,20 @@ export function AuditLogTab({ token, onUnauthorized }: AuditLogTabProps) {
         </div>
       </div>
 
-      <div className="bg-[#0E1525] border border-sky-200/[0.1] rounded-lg overflow-hidden">
+      <div className="bg-[#0F0B1F] border border-violet-200/[0.1] rounded-lg overflow-hidden">
         {loading ? (
-          <div className="divide-y divide-sky-200/[0.06]">
+          <div className="divide-y divide-violet-200/[0.06]">
             {Array.from({ length: 6 }).map((_, idx) => (
               <div key={idx} className="h-14 px-5 flex items-center gap-4 animate-pulse">
-                <div className="h-3.5 w-28 bg-sky-200/[0.08] rounded" />
-                <div className="h-3.5 w-24 bg-sky-200/[0.08] rounded" />
-                <div className="h-3.5 flex-1 max-w-sm bg-sky-200/[0.08] rounded" />
+                <div className="h-3.5 w-28 bg-violet-200/[0.08] rounded" />
+                <div className="h-3.5 w-24 bg-violet-200/[0.08] rounded" />
+                <div className="h-3.5 flex-1 max-w-sm bg-violet-200/[0.08] rounded" />
               </div>
             ))}
           </div>
         ) : items.length === 0 ? (
           <div className="py-16 px-6 text-center max-w-lg mx-auto">
-            <History className="w-8 h-8 text-[#38BDF8]/80 mx-auto mb-4" aria-hidden="true" />
+            <History className="w-8 h-8 text-[#A855F7]/85 mx-auto mb-4" aria-hidden="true" />
             <h2 className="font-display text-xl font-bold text-white mb-2">
               {!connected ? 'No se pudo cargar la auditoría' : 'Sin eventos registrados aún'}
             </h2>
@@ -327,7 +327,7 @@ export function AuditLogTab({ token, onUnauthorized }: AuditLogTabProps) {
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
-                  <tr className="border-b border-sky-200/[0.08] text-xs text-slate-400">
+                  <tr className="border-b border-violet-200/[0.08] text-xs text-slate-400">
                     <th className="py-3 px-5 font-medium">Fecha</th>
                     <th className="py-3 px-4 font-medium">Administrador</th>
                     <th className="py-3 px-4 font-medium">Acción</th>
@@ -335,12 +335,12 @@ export function AuditLogTab({ token, onUnauthorized }: AuditLogTabProps) {
                     <th className="py-3 px-5 font-medium hidden md:table-cell">Detalle</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-sky-200/[0.06] text-sm">
+                <tbody className="divide-y divide-violet-200/[0.06] text-sm">
                   {items.map((row) => (
                     <tr
                       key={String(row.id)}
                       onClick={() => setSelected(row)}
-                      className="hover:bg-sky-200/[0.03] transition-colors cursor-pointer"
+                      className="hover:bg-violet-200/[0.03] transition-colors cursor-pointer"
                     >
                       <td className="py-3.5 px-5 text-xs font-mono text-slate-400 whitespace-nowrap tabular-nums">
                         {formatDateTime(row.createdAt)}
@@ -378,7 +378,7 @@ export function AuditLogTab({ token, onUnauthorized }: AuditLogTabProps) {
             </div>
 
             {totalPages > 1 && (
-              <div className="flex items-center justify-between gap-4 px-5 py-3.5 border-t border-sky-200/[0.08] text-xs text-slate-400 tabular-nums">
+              <div className="flex items-center justify-between gap-4 px-5 py-3.5 border-t border-violet-200/[0.08] text-xs text-slate-400 tabular-nums">
                 <span>
                   Página {safePage} de {totalPages} · {total.toLocaleString('es-ES')} eventos
                 </span>
@@ -387,7 +387,7 @@ export function AuditLogTab({ token, onUnauthorized }: AuditLogTabProps) {
                     type="button"
                     disabled={safePage <= 1}
                     onClick={() => setPage((p) => Math.max(1, p - 1))}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded border border-sky-200/[0.12] text-slate-200 hover:bg-white/[0.04] disabled:opacity-40 cursor-pointer"
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded border border-violet-200/[0.12] text-slate-200 hover:bg-white/[0.04] disabled:opacity-40 cursor-pointer"
                   >
                     <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
                     Anterior
@@ -396,7 +396,7 @@ export function AuditLogTab({ token, onUnauthorized }: AuditLogTabProps) {
                     type="button"
                     disabled={safePage >= totalPages}
                     onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded border border-sky-200/[0.12] text-slate-200 hover:bg-white/[0.04] disabled:opacity-40 cursor-pointer"
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded border border-violet-200/[0.12] text-slate-200 hover:bg-white/[0.04] disabled:opacity-40 cursor-pointer"
                   >
                     Siguiente
                     <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
@@ -417,7 +417,7 @@ export function AuditLogTab({ token, onUnauthorized }: AuditLogTabProps) {
           onClick={() => setSelected(null)}
         >
           <div
-            className="w-full max-w-lg max-h-[90vh] overflow-y-auto bg-[#0E1525] border border-sky-200/[0.14] rounded-lg p-6 sm:p-7 shadow-2xl"
+            className="w-full max-w-lg max-h-[90vh] overflow-y-auto bg-[#0F0B1F] border border-violet-200/[0.14] rounded-lg p-6 sm:p-7 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-4 mb-6">
@@ -439,7 +439,7 @@ export function AuditLogTab({ token, onUnauthorized }: AuditLogTabProps) {
               </button>
             </div>
 
-            <dl className="grid grid-cols-2 gap-x-6 gap-y-5 text-sm border-y border-sky-200/[0.1] py-5 mb-5">
+            <dl className="grid grid-cols-2 gap-x-6 gap-y-5 text-sm border-y border-violet-200/[0.1] py-5 mb-5">
               <div>
                 <dt className="text-xs text-slate-400 mb-1">Ejecutado por</dt>
                 <dd className="text-white font-medium">
@@ -470,7 +470,7 @@ export function AuditLogTab({ token, onUnauthorized }: AuditLogTabProps) {
             <div className="space-y-4">
               <div>
                 <p className="text-xs text-slate-400 mb-1.5">Resumen registrado</p>
-                <p className="text-sm text-slate-200 leading-relaxed bg-[#070B14] border border-sky-200/[0.1] rounded-md p-4">
+                <p className="text-sm text-slate-200 leading-relaxed bg-[#070612] border border-violet-200/[0.1] rounded-md p-4">
                   {selected.summary}
                 </p>
               </div>
@@ -478,7 +478,7 @@ export function AuditLogTab({ token, onUnauthorized }: AuditLogTabProps) {
               {selected.details && Object.keys(selected.details).length > 0 && (
                 <div>
                   <p className="text-xs text-slate-400 mb-1.5">Datos adicionales</p>
-                  <dl className="divide-y divide-sky-200/[0.08] bg-[#070B14] border border-sky-200/[0.1] rounded-md px-4">
+                  <dl className="divide-y divide-violet-200/[0.08] bg-[#070612] border border-violet-200/[0.1] rounded-md px-4">
                     {Object.entries(selected.details).map(([k, v]) => (
                       <div key={k} className="py-2.5 flex items-start justify-between gap-4 text-xs">
                         <dt className="text-slate-400 shrink-0">{formatDetailKey(k)}</dt>

@@ -151,7 +151,7 @@ export function CreatePunishmentModal({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-lg bg-[#0E1525] border border-sky-200/[0.14] rounded-lg p-6 sm:p-7 shadow-2xl"
+        className="w-full max-w-lg bg-[#0F0B1F] border border-violet-200/[0.14] rounded-lg p-6 sm:p-7 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-4 mb-5">
@@ -190,7 +190,7 @@ export function CreatePunishmentModal({
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Ej. Notch"
                 maxLength={16}
-                className="w-full px-3.5 py-2.5 text-sm bg-[#070B14] border border-sky-200/[0.14] rounded-md text-white placeholder:text-slate-500 focus:border-[#38BDF8]"
+                className="w-full px-3.5 py-2.5 text-sm bg-[#070612] border border-violet-200/[0.14] rounded-md text-white placeholder:text-slate-500 focus:border-[#A855F7]"
               />
             </div>
 
@@ -202,12 +202,12 @@ export function CreatePunishmentModal({
                 id="punish-kind"
                 value={kind}
                 onChange={(e) => setKind(e.target.value as 'ban' | 'mute' | 'warning' | 'kick')}
-                className="w-full px-3 py-2.5 text-sm bg-[#070B14] border border-sky-200/[0.14] rounded-md text-white focus:border-[#38BDF8]"
+                className="w-full px-3 py-2.5 text-sm bg-[#070612] border border-violet-200/[0.14] rounded-md text-white focus:border-[#A855F7]"
               >
-                <option value="ban" className="bg-[#0E1525]">Baneo</option>
-                <option value="mute" className="bg-[#0E1525]">Mute</option>
-                <option value="warning" className="bg-[#0E1525]">Advertencia</option>
-                <option value="kick" className="bg-[#0E1525]">Expulsión (Kick)</option>
+                <option value="ban" className="bg-[#0F0B1F]">Baneo</option>
+                <option value="mute" className="bg-[#0F0B1F]">Mute</option>
+                <option value="warning" className="bg-[#0F0B1F]">Advertencia</option>
+                <option value="kick" className="bg-[#0F0B1F]">Expulsión (Kick)</option>
               </select>
             </div>
           </div>
@@ -222,10 +222,10 @@ export function CreatePunishmentModal({
                   id="punish-duration"
                   value={durationPreset}
                   onChange={(e) => setDurationPreset(e.target.value)}
-                  className="w-full px-3 py-2.5 text-sm bg-[#070B14] border border-sky-200/[0.14] rounded-md text-white focus:border-[#38BDF8]"
+                  className="w-full px-3 py-2.5 text-sm bg-[#070612] border border-violet-200/[0.14] rounded-md text-white focus:border-[#A855F7]"
                 >
                   {DURATION_PRESETS.map((opt) => (
-                    <option key={opt.value} value={opt.value} className="bg-[#0E1525]">
+                    <option key={opt.value} value={opt.value} className="bg-[#0F0B1F]">
                       {opt.label}
                     </option>
                   ))}
@@ -241,16 +241,16 @@ export function CreatePunishmentModal({
                     value={customAmount}
                     onChange={(e) => setCustomAmount(e.target.value)}
                     aria-label="Cantidad de tiempo"
-                    className="w-full px-3.5 py-2.5 text-sm bg-[#070B14] border border-sky-200/[0.14] rounded-md text-white focus:border-[#38BDF8] tabular-nums"
+                    className="w-full px-3.5 py-2.5 text-sm bg-[#070612] border border-violet-200/[0.14] rounded-md text-white focus:border-[#A855F7] tabular-nums"
                   />
                   <select
                     aria-label="Unidad de tiempo"
                     value={customUnit}
                     onChange={(e) => setCustomUnit(e.target.value as 'hours' | 'days')}
-                    className="w-full px-3 py-2.5 text-sm bg-[#070B14] border border-sky-200/[0.14] rounded-md text-white focus:border-[#38BDF8]"
+                    className="w-full px-3 py-2.5 text-sm bg-[#070612] border border-violet-200/[0.14] rounded-md text-white focus:border-[#A855F7]"
                   >
-                    <option value="hours" className="bg-[#0E1525]">Horas</option>
-                    <option value="days" className="bg-[#0E1525]">Días</option>
+                    <option value="hours" className="bg-[#0F0B1F]">Horas</option>
+                    <option value="days" className="bg-[#0F0B1F]">Días</option>
                   </select>
                 </div>
               )}
@@ -268,7 +268,7 @@ export function CreatePunishmentModal({
               onChange={(e) => setReason(e.target.value)}
               maxLength={200}
               placeholder="Ej. Uso de hacks en arenas 2v2"
-              className="w-full px-3.5 py-2.5 text-sm bg-[#070B14] border border-sky-200/[0.14] rounded-md text-white placeholder:text-slate-500 focus:border-[#38BDF8] resize-none"
+              className="w-full px-3.5 py-2.5 text-sm bg-[#070612] border border-violet-200/[0.14] rounded-md text-white placeholder:text-slate-500 focus:border-[#A855F7] resize-none"
             />
           </div>
 
@@ -282,14 +282,14 @@ export function CreatePunishmentModal({
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2.5 text-sm font-medium rounded-md border border-sky-200/[0.12] text-slate-300 hover:bg-white/[0.04] cursor-pointer"
+              className="px-4 py-2.5 text-sm font-medium rounded-md border border-violet-200/[0.12] text-slate-300 hover:bg-white/[0.04] cursor-pointer"
             >
               Cancelar
             </button>
             <button
               type="submit"
               disabled={submitting}
-              className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-md bg-[#38BDF8] text-[#06101B] hover:bg-[#7DD3FC] disabled:opacity-60 cursor-pointer"
+              className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-md bg-gradient-to-r from-[#9333EA] to-[#0284C7] text-white hover:from-[#A855F7] hover:to-[#0EA5E9] disabled:opacity-60 cursor-pointer"
             >
               {submitting ? (
                 <>
@@ -457,7 +457,7 @@ export function PunishmentDetailModal({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-lg max-h-[90vh] overflow-y-auto bg-[#0E1525] border border-sky-200/[0.14] rounded-lg p-6 sm:p-7 shadow-2xl"
+        className="w-full max-w-lg max-h-[90vh] overflow-y-auto bg-[#0F0B1F] border border-violet-200/[0.14] rounded-lg p-6 sm:p-7 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-4 mb-6">
@@ -479,7 +479,7 @@ export function PunishmentDetailModal({
           </button>
         </div>
 
-        <dl className="grid grid-cols-2 gap-x-6 gap-y-5 text-sm border-y border-sky-200/[0.1] py-5 mb-5">
+        <dl className="grid grid-cols-2 gap-x-6 gap-y-5 text-sm border-y border-violet-200/[0.1] py-5 mb-5">
           <div>
             <dt className="text-xs text-slate-400 mb-1">Tipo</dt>
             <dd className="text-white font-medium inline-flex items-center gap-1.5">
@@ -490,7 +490,7 @@ export function PunishmentDetailModal({
           <div>
             <dt className="text-xs text-slate-400 mb-1">Estado</dt>
             <dd className="text-white font-medium inline-flex items-center gap-1.5">
-              <CheckCircle2 className="w-3.5 h-3.5 text-[#38BDF8]" aria-hidden="true" />
+              <CheckCircle2 className="w-3.5 h-3.5 text-[#A855F7]" aria-hidden="true" />
               {formatRemaining(record.end, record.active)}
             </dd>
           </div>
@@ -521,12 +521,12 @@ export function PunishmentDetailModal({
         {!editing ? (
           <div>
             <p className="text-xs text-slate-400 mb-1.5">Motivo registrado</p>
-            <p className="text-sm text-slate-200 leading-relaxed bg-[#070B14] border border-sky-200/[0.1] rounded-md p-4">
+            <p className="text-sm text-slate-200 leading-relaxed bg-[#070612] border border-violet-200/[0.1] rounded-md p-4">
               {record.reason}
             </p>
           </div>
         ) : (
-          <form onSubmit={handleSaveEdit} className="space-y-3 bg-[#070B14] border border-sky-200/[0.12] rounded-md p-4">
+          <form onSubmit={handleSaveEdit} className="space-y-3 bg-[#070612] border border-violet-200/[0.12] rounded-md p-4">
             <p className="text-xs font-semibold text-[#7DD3FC]">
               Cambiar duración o motivo
             </p>
@@ -534,10 +534,10 @@ export function PunishmentDetailModal({
               aria-label="Nueva duración"
               value={editPreset}
               onChange={(e) => setEditPreset(e.target.value)}
-              className="w-full px-3 py-2 text-sm bg-[#0E1525] border border-sky-200/[0.14] rounded-md text-white focus:border-[#38BDF8]"
+              className="w-full px-3 py-2 text-sm bg-[#0F0B1F] border border-violet-200/[0.14] rounded-md text-white focus:border-[#A855F7]"
             >
               {DURATION_PRESETS.map((opt) => (
-                <option key={opt.value} value={opt.value} className="bg-[#0E1525]">
+                <option key={opt.value} value={opt.value} className="bg-[#0F0B1F]">
                   {opt.label}
                 </option>
               ))}
@@ -551,15 +551,15 @@ export function PunishmentDetailModal({
                   step="1"
                   value={editCustomAmount}
                   onChange={(e) => setEditCustomAmount(e.target.value)}
-                  className="w-full px-3 py-2 text-sm bg-[#0E1525] border border-sky-200/[0.14] rounded-md text-white tabular-nums"
+                  className="w-full px-3 py-2 text-sm bg-[#0F0B1F] border border-violet-200/[0.14] rounded-md text-white tabular-nums"
                 />
                 <select
                   value={editCustomUnit}
                   onChange={(e) => setEditCustomUnit(e.target.value as 'hours' | 'days')}
-                  className="w-full px-3 py-2 text-sm bg-[#0E1525] border border-sky-200/[0.14] rounded-md text-white"
+                  className="w-full px-3 py-2 text-sm bg-[#0F0B1F] border border-violet-200/[0.14] rounded-md text-white"
                 >
-                  <option value="hours" className="bg-[#0E1525]">Horas</option>
-                  <option value="days" className="bg-[#0E1525]">Días</option>
+                  <option value="hours" className="bg-[#0F0B1F]">Horas</option>
+                  <option value="days" className="bg-[#0F0B1F]">Días</option>
                 </select>
               </div>
             )}
@@ -570,7 +570,7 @@ export function PunishmentDetailModal({
               onChange={(e) => setEditReason(e.target.value)}
               maxLength={200}
               placeholder="Nuevo motivo (opcional)"
-              className="w-full px-3 py-2 text-sm bg-[#0E1525] border border-sky-200/[0.14] rounded-md text-white placeholder:text-slate-500 focus:border-[#38BDF8]"
+              className="w-full px-3 py-2 text-sm bg-[#0F0B1F] border border-violet-200/[0.14] rounded-md text-white placeholder:text-slate-500 focus:border-[#A855F7]"
             />
 
             <div className="flex items-center justify-end gap-2 pt-1">
@@ -584,7 +584,7 @@ export function PunishmentDetailModal({
               <button
                 type="submit"
                 disabled={busy}
-                className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold rounded bg-[#38BDF8] text-[#06101B] hover:bg-[#7DD3FC] disabled:opacity-60 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold rounded bg-gradient-to-r from-[#9333EA] to-[#0284C7] text-white hover:from-[#A855F7] hover:to-[#0EA5E9] disabled:opacity-60 cursor-pointer"
               >
                 {busy ? 'Guardando...' : 'Guardar cambios'}
               </button>
@@ -599,7 +599,7 @@ export function PunishmentDetailModal({
         )}
 
         {showModerateControls && !editing && (
-          <div className="mt-6 pt-5 border-t border-sky-200/[0.1] flex flex-wrap items-center justify-between gap-3">
+          <div className="mt-6 pt-5 border-t border-violet-200/[0.1] flex flex-wrap items-center justify-between gap-3">
             {record.active && !isKick ? (
               <button
                 type="button"
@@ -607,7 +607,7 @@ export function PunishmentDetailModal({
                   setConfirmRemove(false);
                   setEditing(true);
                 }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-md border border-sky-200/[0.14] text-slate-200 hover:bg-white/[0.05] cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-md border border-violet-200/[0.14] text-slate-200 hover:bg-white/[0.05] cursor-pointer"
               >
                 <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
                 Editar duración / motivo
