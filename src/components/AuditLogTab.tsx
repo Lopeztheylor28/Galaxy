@@ -18,6 +18,9 @@ import {
   formatAuditAction,
   formatDateTime,
   formatRoleLabel,
+  getRoleBadgeClass,
+  getRoleDotClass,
+  getRoleTextClass,
   type AuditCategoryFilter,
   type AuditLogCounts,
   type AuditLogRecord,
@@ -111,6 +114,20 @@ function formatDetailKey(key: string): string {
       return 'País anterior';
     case 'paisNuevo':
       return 'País nuevo';
+    case 'solicitadaPor':
+      return 'Solicitada por';
+    case 'aprobadaPor':
+      return 'Aprobada por';
+    case 'notaRevision':
+      return 'Nota de revisión';
+    case 'pruebas':
+      return 'Pruebas';
+    case 'prioridad':
+      return 'Prioridad';
+    case 'audiencia':
+      return 'Dirigido a';
+    case 'fijado':
+      return 'Fijado arriba';
     default:
       return key;
   }
@@ -290,6 +307,7 @@ export function AuditLogTab({ token, onUnauthorized }: AuditLogTabProps) {
             <option value="all" className="bg-[#0F0B1F]">Todos los rangos</option>
             <option value="owner" className="bg-[#0F0B1F]">Dueño</option>
             <option value="senior" className="bg-[#0F0B1F]">Encargado</option>
+            <option value="staff" className="bg-[#0F0B1F]">Staff</option>
           </select>
 
           <button
@@ -363,13 +381,8 @@ export function AuditLogTab({ token, onUnauthorized }: AuditLogTabProps) {
                       <td className="py-3.5 px-4 whitespace-nowrap">
                         <div className="flex flex-col">
                           <span className="font-medium text-white">{row.actorUsername}</span>
-                          <span
-                            className={`text-xs ${
-                              row.actorRole === 'owner'
-                                ? 'text-[#7DD3FC]'
-                                : 'text-slate-400'
-                            }`}
-                          >
+                          <span className={`inline-flex items-center gap-1 text-[11px] font-semibold ${getRoleTextClass(row.actorRole)}`}>
+                            <span className={`h-1.5 w-1.5 rounded-full ${getRoleDotClass(row.actorRole)}`} aria-hidden="true" />
                             {formatRoleLabel(row.actorRole)}
                           </span>
                         </div>
@@ -457,10 +470,11 @@ export function AuditLogTab({ token, onUnauthorized }: AuditLogTabProps) {
             <dl className="grid grid-cols-2 gap-x-6 gap-y-5 text-sm border-y border-violet-200/[0.1] py-5 mb-5">
               <div>
                 <dt className="text-xs text-slate-400 mb-1">Ejecutado por</dt>
-                <dd className="text-white font-medium">
-                  {selected.actorUsername}{' '}
-                  <span className="text-xs text-[#7DD3FC] font-normal">
-                    ({formatRoleLabel(selected.actorRole)})
+                <dd className="text-white font-medium flex flex-wrap items-center gap-2">
+                  <span>{selected.actorUsername}</span>
+                  <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold ${getRoleBadgeClass(selected.actorRole)}`}>
+                    <span className={`h-1.5 w-1.5 rounded-full ${getRoleDotClass(selected.actorRole)}`} aria-hidden="true" />
+                    {formatRoleLabel(selected.actorRole)}
                   </span>
                 </dd>
               </div>

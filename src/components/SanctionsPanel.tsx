@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent 
 import {
   AlertTriangle,
   Ban,
+  Bell,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -10,6 +11,7 @@ import {
   Download,
   Loader2,
   LogOut,
+  Megaphone,
   MicOff,
   Plus,
   RefreshCw,
@@ -24,6 +26,8 @@ import {
   formatDateTime,
   formatPunishmentType,
   formatRemaining,
+  getRoleBadgeClass,
+  getRoleDotClass,
   getTypeCategory,
   parseAdvancedBanExport,
   type PunishmentCounts,
@@ -33,14 +37,24 @@ import {
 } from '../utils/punishments';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import type { AuthSession } from './LoginScreen';
+import { AnnouncementsTab } from './AnnouncementsTab';
 import { AuditLogTab } from './AuditLogTab';
 import { MetricsTab } from './MetricsTab';
 import { PlayerProfileModal } from './PlayerProfileModal';
 import { CreatePunishmentModal, PunishmentDetailModal } from './PunishmentModals';
 import { PWAInstallButton } from './PWAInstallButton';
+import { RequestsTab } from './RequestsTab';
 import { TeamTab } from './TeamTab';
 
-type PanelTab = 'sanciones' | 'metricas' | 'auditoria' | 'equipo' | 'conexion' | 'cuenta';
+type PanelTab =
+  | 'sanciones'
+  | 'solicitudes'
+  | 'anuncios'
+  | 'metricas'
+  | 'auditoria'
+  | 'equipo'
+  | 'conexion'
+  | 'cuenta';
 
 interface SanctionsPanelProps {
   session: AuthSession;
@@ -137,7 +151,13 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
   const [selectedRecord, setSelectedRecord] = useState<PunishmentRecord | null>(null);
   const [profilePlayer, setProfilePlayer] = useState<string | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
+  const [requestsRefreshTick, setRequestsRefreshTick] = useState(0);
   const [copiedSnippet, setCopiedSnippet] = useState(false);
+
+  const [unreadAnnouncements, setUnreadAnnouncements] = useState(0);
+  const [pendingRequests, setPendingRequests] = useState(0);
+  const [bannerDismissed, setBannerDismissed] = useState(false);
+  const [requestNotice, setRequestNotice] = useState('');
 
   const [testingConnection, setTestingConnection] = useState(false);
   const [connectionFeedback, setConnectionFeedback] = useState<{ ok: boolean; text: string } | null>(null);
@@ -150,9 +170,11 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const navTabs: Array<{ id: PanelTab; label: string }> = isOwner
+  const navTabs: Array<{ id: PanelTab; label: string; badge?: number }> = isOwner
     ? [
         { id: 'sanciones', label: 'Sanciones' },
+        { id: 'solicitudes', label: 'Solicitudes', badge: pendingRequests },
+        { id: 'anuncios', label: 'Anuncios', badge: unreadAnnouncements },
         { id: 'metricas', label: 'Métricas' },
         { id: 'auditoria', label: 'Auditoría' },
         { id: 'equipo', label: 'Equipo' },
@@ -162,11 +184,15 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
     : canModerate
       ? [
           { id: 'sanciones', label: 'Sanciones' },
+          { id: 'solicitudes', label: 'Solicitudes', badge: pendingRequests },
+          { id: 'anuncios', label: 'Anuncios', badge: unreadAnnouncements },
           { id: 'metricas', label: 'Métricas' },
           { id: 'cuenta', label: 'Cuenta' },
         ]
       : [
           { id: 'sanciones', label: 'Sanciones' },
+          { id: 'solicitudes', label: 'Mis solicitudes', badge: pendingRequests },
+          { id: 'anuncios', label: 'Anuncios', badge: unreadAnnouncements },
           { id: 'cuenta', label: 'Cuenta' },
         ];
 
@@ -185,6 +211,19 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
             data.error ||
               'Se inició sesión en otro dispositivo. Tu sesión anterior fue cerrada por seguridad.'
           );
+          return;
+        }
+        if (res.ok && !cancelled) {
+          const data = (await res.json().catch(() => ({}))) as {
+            unreadAnnouncements?: number;
+            pendingRequests?: number;
+          };
+          if (typeof data.unreadAnnouncements === 'number') {
+            setUnreadAnnouncements(data.unreadAnnouncements);
+          }
+          if (typeof data.pendingRequests === 'number') {
+            setPendingRequests(data.pendingRequests);
+          }
         }
       } catch {
         // Ignore transient network errors during heartbeat
@@ -407,43 +446,48 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
     <div className="min-h-screen bg-[#070612] text-[#EDF3FA] flex flex-col">
       <header className="sticky top-0 z-30 bg-[#070612]/95 backdrop-blur-md border-b border-violet-200/[0.1]">
         <div className="max-w-[1280px] mx-auto px-3 sm:px-8">
-          <div className="h-14 md:h-16 flex items-center justify-between gap-2 sm:gap-4">
-            <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 shrink-0">
+          <div className="h-14 md:h-16 flex items-center justify-between gap-1.5 sm:gap-4">
+            <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 shrink-0">
               <img
                 src="/assets/aistudio/galaxy_logo_eea1c28f.png"
                 alt="Logo de GalaxyMC"
-                className="w-10 sm:w-12 h-8 sm:h-9 object-contain shrink-0 drop-shadow-[0_4px_12px_rgba(168,85,247,0.32)]"
+                className="w-9 sm:w-12 h-7 sm:h-9 object-contain shrink-0 drop-shadow-[0_4px_12px_rgba(168,85,247,0.32)]"
               />
-              <span className="font-display text-sm sm:text-lg font-bold tracking-tight whitespace-nowrap shrink-0">
+              <span className="font-display text-[13px] sm:text-lg font-bold tracking-tight whitespace-nowrap shrink-0">
                 <span className="text-[#D8B4FE]">Galaxy</span>{' '}
                 <span className="text-[#38BDF8]">Network</span>
               </span>
-              <span aria-hidden="true" className="text-slate-600 hidden lg:inline">
-                /
-              </span>
-              <span className="text-sm text-slate-400 truncate hidden lg:inline">
-                Sanciones
-              </span>
             </div>
 
-            <nav aria-label="Secciones del panel" className="hidden md:flex items-center gap-1 lg:gap-2 overflow-x-auto">
+            <nav aria-label="Secciones del panel" className="hidden md:flex items-center gap-0.5 lg:gap-1.5 overflow-x-auto">
               {navTabs.map((tab) => (
                 <button
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveTab(tab.id)}
-                  className={`px-3 py-1.5 text-sm font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 min-h-[38px] ${
+                  className={`inline-flex items-center gap-1.5 px-2.5 lg:px-3 py-1.5 text-xs lg:text-sm font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 min-h-[38px] ${
                     activeTab === tab.id
                       ? 'bg-[#221842] text-[#D8B4FE]'
                       : 'text-slate-400 hover:text-white'
                   }`}
                 >
-                  {tab.label}
+                  <span>{tab.label}</span>
+                  {typeof tab.badge === 'number' && tab.badge > 0 && (
+                    <span
+                      className={`inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 text-[10px] font-bold rounded-full tabular-nums ${
+                        tab.id === 'anuncios'
+                          ? 'bg-[#38BDF8] text-slate-950'
+                          : 'bg-amber-400 text-slate-950'
+                      }`}
+                    >
+                      {tab.badge > 99 ? '99+' : tab.badge}
+                    </span>
+                  )}
                 </button>
               ))}
             </nav>
 
-            <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
               <span
                 title={isOnline ? 'Tu sesión está en línea' : 'Sin conexión a internet'}
                 className="inline-flex items-center gap-2 text-xs text-slate-400 whitespace-nowrap"
@@ -458,16 +502,43 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
                     }`}
                   />
                 </span>
-                <span className="hidden lg:inline">
-                  <span className="font-mono text-white">{session.username}</span> · {roleLabel}
+                <span className="hidden xl:inline-flex items-center gap-1.5">
+                  <span className="font-mono text-white">{session.username}</span>
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold ${getRoleBadgeClass(session.role)}`}
+                  >
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full ${getRoleDotClass(session.role)}`}
+                      aria-hidden="true"
+                    />
+                    {roleLabel}
+                  </span>
                 </span>
               </span>
+              <button
+                type="button"
+                onClick={() => setActiveTab('anuncios')}
+                aria-label={`Anuncios${unreadAnnouncements > 0 ? ` (${unreadAnnouncements} sin leer)` : ''}`}
+                title="Anuncios internos"
+                className={`relative inline-flex items-center justify-center w-9 h-9 rounded-md border transition-colors cursor-pointer shrink-0 ${
+                  activeTab === 'anuncios'
+                    ? 'border-[#A855F7]/50 bg-[#221842] text-[#D8B4FE]'
+                    : 'border-violet-200/[0.14] text-slate-200 hover:bg-white/[0.05]'
+                }`}
+              >
+                <Bell className="w-4 h-4" aria-hidden="true" />
+                {unreadAnnouncements > 0 && (
+                  <span className="absolute -top-1 -right-1 inline-flex items-center justify-center min-w-[16px] h-[16px] px-1 rounded-full bg-[#38BDF8] text-slate-950 text-[9px] font-bold tabular-nums shadow">
+                    {unreadAnnouncements > 9 ? '9+' : unreadAnnouncements}
+                  </span>
+                )}
+              </button>
               <PWAInstallButton compact />
               <button
                 type="button"
                 onClick={onLogout}
                 aria-label="Cerrar sesión"
-                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 text-xs font-medium rounded-md border border-violet-200/[0.14] text-slate-200 hover:bg-white/[0.05] transition-colors cursor-pointer whitespace-nowrap shrink-0 min-h-[36px] sm:min-h-[38px]"
+                className="inline-flex items-center gap-1.5 px-2 sm:px-3 py-2 text-xs font-medium rounded-md border border-violet-200/[0.14] text-slate-200 hover:bg-white/[0.05] transition-colors cursor-pointer whitespace-nowrap shrink-0 min-h-[36px] sm:min-h-[38px]"
               >
                 <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
                 <span className="hidden sm:inline">Salir</span>
@@ -484,13 +555,24 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 min-h-[34px] ${
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 min-h-[34px] ${
                   activeTab === tab.id
                     ? 'bg-[#221842] text-[#D8B4FE]'
                     : 'text-slate-400 hover:text-white'
                 }`}
               >
-                {tab.label}
+                <span>{tab.label}</span>
+                {typeof tab.badge === 'number' && tab.badge > 0 && (
+                  <span
+                    className={`inline-flex items-center justify-center min-w-[16px] h-[16px] px-1 text-[9px] font-bold rounded-full tabular-nums ${
+                      tab.id === 'anuncios'
+                        ? 'bg-[#38BDF8] text-slate-950'
+                        : 'bg-amber-400 text-slate-950'
+                    }`}
+                  >
+                    {tab.badge > 99 ? '99+' : tab.badge}
+                  </span>
+                )}
               </button>
             ))}
           </nav>
@@ -498,6 +580,35 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
       </header>
 
       <main className="flex-1 max-w-[1280px] w-full mx-auto px-5 sm:px-8 py-8 sm:py-10">
+        {unreadAnnouncements > 0 && activeTab !== 'anuncios' && !bannerDismissed && (
+          <div className="mb-6 flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-lg bg-[#130E29] border border-[#38BDF8]/35">
+            <div className="flex items-center gap-2.5 text-sm text-slate-200">
+              <Megaphone className="w-4 h-4 text-[#38BDF8] shrink-0" aria-hidden="true" />
+              <span>
+                Tienes <strong className="text-white tabular-nums">{unreadAnnouncements}</strong>{' '}
+                {unreadAnnouncements === 1 ? 'anuncio nuevo sin leer' : 'anuncios nuevos sin leer'}.
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setActiveTab('anuncios')}
+                className="px-3 py-1.5 text-xs font-semibold rounded-md bg-gradient-to-r from-[#9333EA] to-[#0284C7] text-white hover:from-[#A855F7] hover:to-[#0EA5E9] cursor-pointer"
+              >
+                Ver anuncios
+              </button>
+              <button
+                type="button"
+                onClick={() => setBannerDismissed(true)}
+                aria-label="Ocultar aviso"
+                className="p-1 text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
+
         {activeTab === 'sanciones' && (
           <>
             <div className="flex flex-col md:flex-row md:items-end justify-between gap-5 mb-8">
@@ -516,57 +627,64 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
                 </p>
               </div>
 
-              {(canModerate || isOwner) && (
-                <div className="flex flex-wrap items-center gap-2.5">
-                  {isOwner && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => fileInputRef.current?.click()}
-                        className="inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium rounded-md border border-violet-200/[0.14] bg-[#0F0B1F] text-slate-200 hover:bg-[#1B1433] transition-colors cursor-pointer whitespace-nowrap min-h-[40px]"
-                      >
-                        <Upload className="w-4 h-4" aria-hidden="true" />
-                        Importar CSV / JSON
-                      </button>
-                      <input
-                        ref={fileInputRef}
-                        type="file"
-                        accept=".csv,.json,text/csv,application/json"
-                        onChange={handleFileChange}
-                        className="hidden"
-                      />
-                    </>
-                  )}
-
-                  {isImportMode && (
+              <div className="flex flex-wrap items-center gap-2.5">
+                {isOwner && (
+                  <>
                     <button
                       type="button"
-                      onClick={() => {
-                        setImportedRecords(null);
-                        setImportedFileName('');
-                        setImportError('');
-                        setPage(1);
-                      }}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium text-slate-300 hover:text-white cursor-pointer whitespace-nowrap min-h-[40px]"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium rounded-md border border-violet-200/[0.14] bg-[#0F0B1F] text-slate-200 hover:bg-[#1B1433] transition-colors cursor-pointer whitespace-nowrap min-h-[40px]"
                     >
-                      <X className="w-4 h-4" aria-hidden="true" />
-                      Volver a vivo
+                      <Upload className="w-4 h-4" aria-hidden="true" />
+                      Importar CSV / JSON
                     </button>
-                  )}
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept=".csv,.json,text/csv,application/json"
+                      onChange={handleFileChange}
+                      className="hidden"
+                    />
+                  </>
+                )}
 
-                  {canModerate && !isImportMode && (
-                    <button
-                      type="button"
-                      onClick={() => setCreateOpen(true)}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold rounded-md bg-gradient-to-r from-[#9333EA] to-[#0284C7] text-white hover:from-[#A855F7] hover:to-[#0EA5E9] transition-colors cursor-pointer whitespace-nowrap min-h-[40px]"
-                    >
-                      <Plus className="w-4 h-4" aria-hidden="true" />
-                      Nueva sanción
-                    </button>
-                  )}
-                </div>
-              )}
+                {isImportMode && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setImportedRecords(null);
+                      setImportedFileName('');
+                      setImportError('');
+                      setPage(1);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium text-slate-300 hover:text-white cursor-pointer whitespace-nowrap min-h-[40px]"
+                  >
+                    <X className="w-4 h-4" aria-hidden="true" />
+                    Volver a vivo
+                  </button>
+                )}
+
+                {!isImportMode && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRequestNotice('');
+                      setCreateOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold rounded-md bg-gradient-to-r from-[#9333EA] to-[#0284C7] text-white hover:from-[#A855F7] hover:to-[#0EA5E9] transition-colors cursor-pointer whitespace-nowrap min-h-[40px]"
+                  >
+                    <Plus className="w-4 h-4" aria-hidden="true" />
+                    {canModerate ? 'Nueva sanción' : 'Solicitar sanción'}
+                  </button>
+                )}
+              </div>
             </div>
+
+            {requestNotice && (
+              <p role="status" className="mb-6 text-sm text-[#7DD3FC] bg-[#0F0B1F] border border-[#38BDF8]/30 rounded-md px-4 py-3">
+                {requestNotice}
+              </p>
+            )}
 
             {importError && (
               <p role="alert" className="mb-6 text-sm text-sky-200 bg-[#0F0B1F] border border-[#A855F7]/30 rounded-md px-4 py-3">
@@ -833,6 +951,29 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
           <MetricsTab token={session.token} onUnauthorized={onUnauthorized} />
         )}
 
+        {activeTab === 'solicitudes' && (
+          <RequestsTab
+            token={session.token}
+            currentRole={session.role}
+            onUnauthorized={onUnauthorized}
+            onPendingChange={setPendingRequests}
+            onOpenNewRequest={() => setCreateOpen(true)}
+            onViewPlayer={(name) => setProfilePlayer(name)}
+            onPunishmentChanged={() => setRefreshTick((t) => t + 1)}
+            refreshSignal={requestsRefreshTick}
+          />
+        )}
+
+        {activeTab === 'anuncios' && (
+          <AnnouncementsTab
+            token={session.token}
+            currentUsername={session.username}
+            currentRole={session.role}
+            onUnauthorized={onUnauthorized}
+            onUnreadChange={setUnreadAnnouncements}
+          />
+        )}
+
         {activeTab === 'auditoria' && isOwner && (
           <AuditLogTab token={session.token} onUnauthorized={onUnauthorized} />
         )}
@@ -954,9 +1095,17 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
                   {isOnline ? 'En línea' : 'Sin conexión'}
                 </span>
                 <span aria-hidden="true" className="text-slate-600">·</span>
-                <span>
-                  Sesión activa como <span className="font-mono text-white">{session.username}</span> ·{' '}
-                  {roleLabel}.
+                <span className="inline-flex flex-wrap items-center gap-2">
+                  Sesión activa como <span className="font-mono text-white">{session.username}</span>
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-semibold ${getRoleBadgeClass(session.role)}`}
+                  >
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full ${getRoleDotClass(session.role)}`}
+                      aria-hidden="true"
+                    />
+                    {roleLabel}
+                  </span>
                 </span>
               </p>
             </div>
@@ -1057,8 +1206,17 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
         isOpen={createOpen}
         token={session.token}
         operatorName={session.username}
+        mode={canModerate ? 'direct' : 'request'}
         onUnauthorized={onUnauthorized}
-        onCreated={() => setRefreshTick((t) => t + 1)}
+        onCreated={() => {
+          if (canModerate) {
+            setRefreshTick((t) => t + 1);
+          } else {
+            setRequestsRefreshTick((t) => t + 1);
+            setPendingRequests((c) => c + 1);
+            setRequestNotice('Tu solicitud fue enviada a revisión de un encargado.');
+          }
+        }}
         onClose={() => setCreateOpen(false)}
       />
 

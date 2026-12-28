@@ -507,6 +507,57 @@ async function ensureTables(conn: Connection): Promise<void> {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
 
+  await conn.query(`
+    CREATE TABLE IF NOT EXISTS \`panel_announcements\` (
+      \`id\` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+      \`created_at\` BIGINT NOT NULL,
+      \`author_username\` VARCHAR(64) NOT NULL,
+      \`author_role\` VARCHAR(16) NOT NULL,
+      \`title\` VARCHAR(120) NOT NULL,
+      \`message\` TEXT NOT NULL,
+      \`target_role\` VARCHAR(16) NOT NULL DEFAULT 'all',
+      \`priority\` VARCHAR(16) NOT NULL DEFAULT 'normal',
+      \`pinned\` TINYINT(1) NOT NULL DEFAULT 0,
+      PRIMARY KEY (\`id\`),
+      KEY \`idx_ann_created\` (\`created_at\`),
+      KEY \`idx_ann_target\` (\`target_role\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+
+  await conn.query(`
+    CREATE TABLE IF NOT EXISTS \`panel_announcement_reads\` (
+      \`announcement_id\` BIGINT UNSIGNED NOT NULL,
+      \`account_key\` VARCHAR(64) NOT NULL,
+      \`read_at\` BIGINT NOT NULL,
+      PRIMARY KEY (\`announcement_id\`, \`account_key\`),
+      KEY \`idx_ann_read_account\` (\`account_key\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+
+  await conn.query(`
+    CREATE TABLE IF NOT EXISTS \`panel_sanction_requests\` (
+      \`id\` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+      \`created_at\` BIGINT NOT NULL,
+      \`requester_username\` VARCHAR(64) NOT NULL,
+      \`requester_role\` VARCHAR(16) NOT NULL,
+      \`requester_account_key\` VARCHAR(64) NOT NULL,
+      \`target_name\` VARCHAR(32) NOT NULL,
+      \`kind\` VARCHAR(16) NOT NULL,
+      \`duration_ms\` BIGINT NOT NULL,
+      \`reason\` VARCHAR(220) NOT NULL,
+      \`evidence\` VARCHAR(300) NULL,
+      \`status\` VARCHAR(16) NOT NULL DEFAULT 'pending',
+      \`reviewed_by\` VARCHAR(64) NULL,
+      \`reviewed_role\` VARCHAR(16) NULL,
+      \`reviewed_at\` BIGINT NULL,
+      \`review_note\` VARCHAR(220) NULL,
+      \`applied_punishment_id\` VARCHAR(64) NULL,
+      PRIMARY KEY (\`id\`),
+      KEY \`idx_req_status_created\` (\`status\`, \`created_at\`),
+      KEY \`idx_req_account_created\` (\`requester_account_key\`, \`created_at\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+
   schemaReady = true;
 }
 
@@ -1201,20 +1252,64 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
 
   if (pathname === '/api/auth/heartbeat' && method === 'POST') {
     const now = Date.now();
-    if (admin.src === 'db' && typeof admin.uid === 'number' && hasDbConfig(env)) {
+    let unreadAnnouncements = 0;
+    let pendingRequests = 0;
+    if (hasDbConfig(env)) {
       try {
         await withDb(env, async (conn) => {
           await ensureTables(conn);
-          await conn.query(
-            `UPDATE \`panel_users\` SET last_seen_at = ? WHERE id = ?`,
-            [now, admin.uid]
+          if (admin.src === 'db' && typeof admin.uid === 'number') {
+            await conn.query(
+              `UPDATE \`panel_users\` SET last_seen_at = ? WHERE id = ?`,
+              [now, admin.uid]
+            );
+          }
+          const accountKey = getAccountKey(admin.sub, admin.src, admin.uid);
+          const roleClause =
+            admin.role === 'owner'
+              ? '1=1'
+              : admin.role === 'senior'
+                ? `a.target_role IN ('all', 'senior')`
+                : `a.target_role IN ('all', 'staff')`;
+          const [unreadRows] = await conn.query(
+            `SELECT COUNT(*) AS cnt
+             FROM \`panel_announcements\` a
+             LEFT JOIN \`panel_announcement_reads\` r
+               ON r.announcement_id = a.id AND r.account_key = ?
+             WHERE (${roleClause}) AND r.announcement_id IS NULL`,
+            [accountKey]
           );
+          if (Array.isArray(unreadRows) && unreadRows.length > 0) {
+            unreadAnnouncements = Number((unreadRows[0] as { cnt?: number }).cnt || 0);
+          }
+
+          if (isModerator(admin)) {
+            const [reqRows] = await conn.query(
+              `SELECT COUNT(*) AS cnt FROM \`panel_sanction_requests\` WHERE status = 'pending'`
+            );
+            if (Array.isArray(reqRows) && reqRows.length > 0) {
+              pendingRequests = Number((reqRows[0] as { cnt?: number }).cnt || 0);
+            }
+          } else {
+            const [reqRows] = await conn.query(
+              `SELECT COUNT(*) AS cnt FROM \`panel_sanction_requests\` WHERE status = 'pending' AND requester_account_key = ?`,
+              [accountKey]
+            );
+            if (Array.isArray(reqRows) && reqRows.length > 0) {
+              pendingRequests = Number((reqRows[0] as { cnt?: number }).cnt || 0);
+            }
+          }
         });
       } catch {
-        // Non-blocking presence update
+        // Non-blocking presence/badge update
       }
     }
-    return jsonResponse({ ok: true, serverTime: now });
+    return jsonResponse({
+      ok: true,
+      serverTime: now,
+      unreadAnnouncements,
+      pendingRequests,
+    });
   }
 
   if (pathname === '/api/auth/logout' && method === 'POST') {
@@ -2674,6 +2769,602 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
         },
         503
       );
+    }
+  }
+
+  // Internal announcements
+  if (pathname === '/api/announcements' && method === 'GET') {
+    if (!hasDbConfig(env)) {
+      return jsonResponse({ configured: false, connected: false, items: [], unreadCount: 0 });
+    }
+    const accountKey = getAccountKey(admin.sub, admin.src, admin.uid);
+    const roleClause =
+      admin.role === 'owner'
+        ? '1=1'
+        : admin.role === 'senior'
+          ? `a.target_role IN ('all', 'senior')`
+          : `a.target_role IN ('all', 'staff')`;
+    try {
+      return (
+        (await withDb(env, async (conn) => {
+          await ensureTables(conn);
+          const [rowsResult] = await conn.query(
+            `SELECT a.id, a.created_at, a.author_username, a.author_role, a.title, a.message,
+                    a.target_role, a.priority, a.pinned,
+                    CASE WHEN r.account_key IS NULL THEN 0 ELSE 1 END AS is_read,
+                    (SELECT COUNT(*) FROM \`panel_announcement_reads\` rc WHERE rc.announcement_id = a.id) AS read_count
+             FROM \`panel_announcements\` a
+             LEFT JOIN \`panel_announcement_reads\` r
+               ON r.announcement_id = a.id AND r.account_key = ?
+             WHERE ${roleClause}
+             ORDER BY a.pinned DESC, a.created_at DESC
+             LIMIT 100`,
+            [accountKey]
+          );
+          const rawRows = Array.isArray(rowsResult)
+            ? (rowsResult as Array<Record<string, unknown>>)
+            : [];
+          const items = rawRows.map((row) => ({
+            id: Number(row.id),
+            createdAt: Number(row.created_at),
+            authorUsername: String(row.author_username || ''),
+            authorRole:
+              row.author_role === 'owner'
+                ? 'owner'
+                : row.author_role === 'senior'
+                  ? 'senior'
+                  : 'staff',
+            title: String(row.title || ''),
+            message: String(row.message || ''),
+            targetRole:
+              row.target_role === 'senior' || row.target_role === 'staff'
+                ? row.target_role
+                : 'all',
+            priority:
+              row.priority === 'urgent' || row.priority === 'important'
+                ? row.priority
+                : 'normal',
+            pinned: Boolean(Number(row.pinned || 0)),
+            isRead: Boolean(Number(row.is_read || 0)),
+            readCount: isModerator(admin) ? Number(row.read_count || 0) : undefined,
+          }));
+          const unreadCount = items.reduce((acc, item) => acc + (item.isRead ? 0 : 1), 0);
+          return jsonResponse({
+            configured: true,
+            connected: true,
+            items,
+            unreadCount,
+          });
+        })) || jsonResponse({ configured: false, connected: false, items: [], unreadCount: 0 })
+      );
+    } catch {
+      return jsonResponse(
+        { configured: true, connected: false, items: [], unreadCount: 0, error: 'No se pudieron cargar los anuncios.' },
+        503
+      );
+    }
+  }
+
+  if (pathname === '/api/announcements' && method === 'POST') {
+    if (!isModerator(admin)) {
+      return jsonResponse({ error: 'Solo el dueño o los encargados pueden publicar anuncios.' }, 403);
+    }
+    if (!hasDbConfig(env)) {
+      return jsonResponse({ error: 'La base de datos MySQL no está configurada.' }, 503);
+    }
+    const body = await readJsonBody(request);
+    const title = typeof body?.title === 'string' ? body.title.trim().slice(0, 120) : '';
+    const message = typeof body?.message === 'string' ? body.message.trim().slice(0, 2000) : '';
+    const targetRole =
+      body?.targetRole === 'senior' || body?.targetRole === 'staff' ? body.targetRole : 'all';
+    const priority =
+      body?.priority === 'urgent' || body?.priority === 'important' ? body.priority : 'normal';
+    const pinned = Boolean(body?.pinned);
+
+    if (title.length < 2 || message.length < 2) {
+      return jsonResponse({ error: 'Escribe un título y un mensaje para el anuncio.' }, 400);
+    }
+
+    const now = Date.now();
+    const accountKey = getAccountKey(admin.sub, admin.src, admin.uid);
+    try {
+      const response = await withDb(env, async (conn) => {
+        await ensureTables(conn);
+        const [insertRes] = await conn.query(
+          `INSERT INTO \`panel_announcements\`
+             (created_at, author_username, author_role, title, message, target_role, priority, pinned)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          [now, admin.sub, admin.role, title, message, targetRole, priority, pinned ? 1 : 0]
+        );
+        const newId = Number((insertRes as ResultSetHeader).insertId);
+        await conn.query(
+          `INSERT IGNORE INTO \`panel_announcement_reads\` (announcement_id, account_key, read_at)
+           VALUES (?, ?, ?)`,
+          [newId, accountKey, now]
+        );
+        const targetLabel =
+          targetRole === 'senior' ? 'Encargados' : targetRole === 'staff' ? 'Staff' : 'Todo el equipo';
+        await logAuditEvent(conn, {
+          actorUsername: admin.sub,
+          actorRole: admin.role,
+          action: 'announcement.create',
+          category: 'team',
+          targetName: targetLabel,
+          targetId: String(newId),
+          summary: `Anuncio publicado: ${title}`,
+          details: { prioridad: priority, audiencia: targetLabel, fijado: pinned ? 'Sí' : 'No' },
+        });
+        return jsonResponse({ ok: true, id: newId }, 201);
+      });
+      await sendDiscordAlert(env, {
+        title: `📢 ${title}`,
+        description: message,
+        color: priority === 'urgent' ? 0xef4444 : priority === 'important' ? 0xf59e0b : 0xa855f7,
+        fields: [
+          { name: 'Publicado por', value: admin.sub, inline: true },
+          {
+            name: 'Dirigido a',
+            value: targetRole === 'senior' ? 'Encargados' : targetRole === 'staff' ? 'Staff' : 'Todos',
+            inline: true,
+          },
+        ],
+      });
+      return response || jsonResponse({ error: 'Base de datos no disponible.' }, 503);
+    } catch {
+      return jsonResponse({ error: 'No se pudo publicar el anuncio.' }, 500);
+    }
+  }
+
+  if (pathname === '/api/announcements/read-all' && method === 'POST') {
+    if (!hasDbConfig(env)) return jsonResponse({ ok: true });
+    const accountKey = getAccountKey(admin.sub, admin.src, admin.uid);
+    const roleClause =
+      admin.role === 'owner'
+        ? '1=1'
+        : admin.role === 'senior'
+          ? `target_role IN ('all', 'senior')`
+          : `target_role IN ('all', 'staff')`;
+    try {
+      await withDb(env, async (conn) => {
+        await ensureTables(conn);
+        await conn.query(
+          `INSERT IGNORE INTO \`panel_announcement_reads\` (announcement_id, account_key, read_at)
+           SELECT id, ?, ? FROM \`panel_announcements\` WHERE ${roleClause}`,
+          [accountKey, Date.now()]
+        );
+      });
+      return jsonResponse({ ok: true });
+    } catch {
+      return jsonResponse({ error: 'No se pudieron marcar los anuncios.' }, 500);
+    }
+  }
+
+  const annReadMatch = pathname.match(/^\/api\/announcements\/(\d+)\/read$/);
+  if (annReadMatch && method === 'POST') {
+    const id = Number(annReadMatch[1]);
+    if (!Number.isInteger(id) || id <= 0) return jsonResponse({ error: 'ID inválido.' }, 400);
+    if (!hasDbConfig(env)) return jsonResponse({ ok: true });
+    const accountKey = getAccountKey(admin.sub, admin.src, admin.uid);
+    try {
+      await withDb(env, async (conn) => {
+        await ensureTables(conn);
+        await conn.query(
+          `INSERT IGNORE INTO \`panel_announcement_reads\` (announcement_id, account_key, read_at)
+           VALUES (?, ?, ?)`,
+          [id, accountKey, Date.now()]
+        );
+      });
+      return jsonResponse({ ok: true });
+    } catch {
+      return jsonResponse({ error: 'No se pudo marcar como leído.' }, 500);
+    }
+  }
+
+  const annDeleteMatch = pathname.match(/^\/api\/announcements\/(\d+)$/);
+  if (annDeleteMatch && method === 'DELETE') {
+    if (!isModerator(admin)) {
+      return jsonResponse({ error: 'No tienes permiso para eliminar anuncios.' }, 403);
+    }
+    const id = Number(annDeleteMatch[1]);
+    if (!Number.isInteger(id) || id <= 0) return jsonResponse({ error: 'ID inválido.' }, 400);
+    if (!hasDbConfig(env)) return jsonResponse({ error: 'Base de datos no disponible.' }, 503);
+    try {
+      return (
+        (await withDb(env, async (conn) => {
+          await ensureTables(conn);
+          const [rows] = await conn.query(
+            `SELECT id, title, author_username FROM \`panel_announcements\` WHERE id = ? LIMIT 1`,
+            [id]
+          );
+          const row = Array.isArray(rows)
+            ? (rows[0] as { id?: number; title?: string; author_username?: string } | undefined)
+            : undefined;
+          if (!row) return jsonResponse({ error: 'Anuncio no encontrado.' }, 404);
+          if (!isOwner(admin) && row.author_username !== admin.sub) {
+            return jsonResponse({ error: 'Solo el dueño o el autor puede eliminar este anuncio.' }, 403);
+          }
+          await conn.query(`DELETE FROM \`panel_announcement_reads\` WHERE announcement_id = ?`, [id]);
+          await conn.query(`DELETE FROM \`panel_announcements\` WHERE id = ?`, [id]);
+          await logAuditEvent(conn, {
+            actorUsername: admin.sub,
+            actorRole: admin.role,
+            action: 'announcement.delete',
+            category: 'team',
+            targetName: String(row.title || `#${id}`),
+            targetId: String(id),
+            summary: `Anuncio eliminado: ${String(row.title || `#${id}`)}`,
+          });
+          return jsonResponse({ ok: true });
+        })) || jsonResponse({ error: 'Base de datos no disponible.' }, 503)
+      );
+    } catch {
+      return jsonResponse({ error: 'No se pudo eliminar el anuncio.' }, 500);
+    }
+  }
+
+  // Staff sanction requests (pending review queue for senior/owner)
+  if (pathname === '/api/sanction-requests' && method === 'GET') {
+    if (!hasDbConfig(env)) {
+      return jsonResponse({ configured: false, connected: false, items: [], pendingCount: 0 });
+    }
+    const statusParam = searchParams.get('status') || 'all';
+    const accountKey = getAccountKey(admin.sub, admin.src, admin.uid);
+    const clauses: string[] = [];
+    const params: Array<string | number> = [];
+
+    if (!isModerator(admin)) {
+      clauses.push('requester_account_key = ?');
+      params.push(accountKey);
+    }
+    if (statusParam === 'pending' || statusParam === 'approved' || statusParam === 'rejected') {
+      clauses.push('status = ?');
+      params.push(statusParam);
+    }
+    const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+    try {
+      return (
+        (await withDb(env, async (conn) => {
+          await ensureTables(conn);
+          const [rowsResult] = await conn.query(
+            `SELECT * FROM \`panel_sanction_requests\` ${whereSql} ORDER BY CASE WHEN status = 'pending' THEN 0 ELSE 1 END, created_at DESC LIMIT 100`,
+            params
+          );
+          const [pendingRows] = await conn.query(
+            isModerator(admin)
+              ? `SELECT COUNT(*) AS cnt FROM \`panel_sanction_requests\` WHERE status = 'pending'`
+              : `SELECT COUNT(*) AS cnt FROM \`panel_sanction_requests\` WHERE status = 'pending' AND requester_account_key = ?`,
+            isModerator(admin) ? [] : [accountKey]
+          );
+          const rawRows = Array.isArray(rowsResult)
+            ? (rowsResult as Array<Record<string, unknown>>)
+            : [];
+          const pendingCount = Array.isArray(pendingRows)
+            ? Number((pendingRows[0] as { cnt?: number }).cnt || 0)
+            : 0;
+
+          return jsonResponse({
+            configured: true,
+            connected: true,
+            pendingCount,
+            items: rawRows.map((r) => ({
+              id: Number(r.id),
+              createdAt: Number(r.created_at),
+              requesterUsername: String(r.requester_username || ''),
+              requesterRole:
+                r.requester_role === 'owner'
+                  ? 'owner'
+                  : r.requester_role === 'senior'
+                    ? 'senior'
+                    : 'staff',
+              targetName: String(r.target_name || ''),
+              kind: String(r.kind || 'ban') as 'ban' | 'mute' | 'warning' | 'kick',
+              durationMs: Number(r.duration_ms),
+              reason: String(r.reason || 'Sin motivo'),
+              evidence: r.evidence ? String(r.evidence) : null,
+              status: String(r.status || 'pending') as 'pending' | 'approved' | 'rejected',
+              reviewedBy: r.reviewed_by ? String(r.reviewed_by) : null,
+              reviewedRole:
+                r.reviewed_role === 'owner'
+                  ? 'owner'
+                  : r.reviewed_role === 'senior'
+                    ? 'senior'
+                    : null,
+              reviewedAt: r.reviewed_at ? Number(r.reviewed_at) : null,
+              reviewNote: r.review_note ? String(r.review_note) : null,
+              appliedPunishmentId: r.applied_punishment_id ? String(r.applied_punishment_id) : null,
+            })),
+          });
+        })) || jsonResponse({ configured: false, connected: false, items: [], pendingCount: 0 })
+      );
+    } catch {
+      return jsonResponse(
+        { configured: true, connected: false, items: [], pendingCount: 0, error: 'No se pudieron cargar las solicitudes.' },
+        503
+      );
+    }
+  }
+
+  if (pathname === '/api/sanction-requests' && method === 'POST') {
+    if (!hasDbConfig(env)) {
+      return jsonResponse({ error: 'La base de datos MySQL no está configurada.' }, 503);
+    }
+    const body = await readJsonBody(request);
+    const rawName = typeof body?.name === 'string' ? body.name.trim() : '';
+    const rawKind = typeof body?.kind === 'string' ? body.kind.toLowerCase() : '';
+    const rawReason = typeof body?.reason === 'string' ? body.reason.trim().slice(0, 200) : '';
+    const rawEvidence = typeof body?.evidence === 'string' ? body.evidence.trim().slice(0, 300) : '';
+
+    if (!/^[a-zA-Z0-9_]{3,16}$/.test(rawName)) {
+      return jsonResponse(
+        { error: 'Introduce un nick de Minecraft válido (3 a 16 caracteres, letras, números o guion bajo).' },
+        400
+      );
+    }
+    if (rawKind !== 'ban' && rawKind !== 'mute' && rawKind !== 'warning' && rawKind !== 'kick') {
+      return jsonResponse({ error: 'Tipo de sanción no válido.' }, 400);
+    }
+    const durationMs = rawKind === 'kick' ? 0 : parseDurationMs(body?.durationMs);
+    const cleanReason = rawReason || 'Sin motivo';
+    const now = Date.now();
+    const accountKey = getAccountKey(admin.sub, admin.src, admin.uid);
+    const durationLabel =
+      rawKind === 'kick'
+        ? 'Instantánea'
+        : durationMs === -1
+          ? 'Permanente'
+          : formatCalculationLabel(durationMs);
+
+    try {
+      const response = await withDb(env, async (conn) => {
+        await ensureTables(conn);
+        const [insertRes] = await conn.query(
+          `INSERT INTO \`panel_sanction_requests\`
+             (created_at, requester_username, requester_role, requester_account_key, target_name, kind, duration_ms, reason, evidence, status)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
+          [
+            now,
+            admin.sub,
+            admin.role,
+            accountKey,
+            rawName,
+            rawKind,
+            durationMs,
+            cleanReason,
+            rawEvidence || null,
+          ]
+        );
+        const newId = Number((insertRes as ResultSetHeader).insertId);
+        await logAuditEvent(conn, {
+          actorUsername: admin.sub,
+          actorRole: admin.role,
+          action: 'request.create',
+          category: 'sanction',
+          targetName: rawName,
+          targetId: String(newId),
+          summary: `Solicitud de ${rawKind} (${durationLabel}) para ${rawName}`,
+          details: {
+            tipo: rawKind.toUpperCase(),
+            duracion: durationLabel,
+            motivo: cleanReason,
+            pruebas: rawEvidence || 'No adjuntadas',
+          },
+        });
+        return jsonResponse({ ok: true, id: newId }, 201);
+      });
+      await sendDiscordAlert(env, {
+        title: `Nueva solicitud de sanción: ${rawName}`,
+        description: `**${admin.sub}** solicitó un **${rawKind.toUpperCase()}** (${durationLabel}) pendiente de revisión.`,
+        color: 0x38bdf8,
+        fields: [
+          { name: 'Motivo', value: cleanReason, inline: false },
+          ...(rawEvidence ? [{ name: 'Pruebas', value: rawEvidence, inline: false }] : []),
+        ],
+      });
+      return response || jsonResponse({ error: 'Base de datos no disponible.' }, 503);
+    } catch {
+      return jsonResponse({ error: 'No se pudo enviar la solicitud de sanción.' }, 500);
+    }
+  }
+
+  const reqReviewMatch = pathname.match(/^\/api\/sanction-requests\/(\d+)\/review$/);
+  if (reqReviewMatch && method === 'POST') {
+    if (!isModerator(admin)) {
+      return jsonResponse({ error: 'Solo el dueño o los encargados pueden aprobar o rechazar solicitudes.' }, 403);
+    }
+    if (!hasDbConfig(env)) {
+      return jsonResponse({ error: 'La base de datos MySQL no está configurada.' }, 503);
+    }
+    const id = Number(reqReviewMatch[1]);
+    if (!Number.isInteger(id) || id <= 0) return jsonResponse({ error: 'ID inválido.' }, 400);
+    const body = await readJsonBody(request);
+    const decision = body?.decision === 'approve' ? 'approve' : body?.decision === 'reject' ? 'reject' : '';
+    const reviewNote = typeof body?.reviewNote === 'string' ? body.reviewNote.trim().slice(0, 220) : '';
+    if (!decision) {
+      return jsonResponse({ error: 'Decisión inválida.' }, 400);
+    }
+
+    const { activeTable, historyTable } = getTableNames(env);
+    try {
+      return (
+        (await withDb(env, async (conn) => {
+          await ensureTables(conn);
+          const [rows] = await conn.query(
+            `SELECT * FROM \`panel_sanction_requests\` WHERE id = ? LIMIT 1`,
+            [id]
+          );
+          const reqRow = Array.isArray(rows)
+            ? (rows[0] as Record<string, unknown> | undefined)
+            : undefined;
+          if (!reqRow) return jsonResponse({ error: 'Solicitud no encontrada.' }, 404);
+          if (reqRow.status !== 'pending') {
+            return jsonResponse({ error: 'Esta solicitud ya fue revisada.' }, 409);
+          }
+
+          const now = Date.now();
+          const targetName = String(reqRow.target_name || '');
+          const rawKind = String(reqRow.kind || 'ban').toLowerCase();
+          const durationMs = Number(reqRow.duration_ms);
+          const cleanReason = String(reqRow.reason || 'Sin motivo');
+          const reasonValue = cleanReason === 'Sin motivo' ? 'none' : cleanReason;
+          const requesterUsername = String(reqRow.requester_username || admin.sub);
+
+          if (decision === 'reject') {
+            const [upd] = await conn.query(
+              `UPDATE \`panel_sanction_requests\`
+               SET status = 'rejected', reviewed_by = ?, reviewed_role = ?, reviewed_at = ?, review_note = ?
+               WHERE id = ? AND status = 'pending'`,
+              [admin.sub, admin.role, now, reviewNote || null, id]
+            );
+            if ((upd as ResultSetHeader).affectedRows === 0) {
+              return jsonResponse({ error: 'Esta solicitud ya fue revisada.' }, 409);
+            }
+            await logAuditEvent(conn, {
+              actorUsername: admin.sub,
+              actorRole: admin.role,
+              action: 'request.reject',
+              category: 'sanction',
+              targetName,
+              targetId: String(id),
+              summary: `Solicitud de ${requesterUsername} rechazada (${rawKind})`,
+              details: {
+                solicitadaPor: requesterUsername,
+                motivo: cleanReason,
+                notaRevision: reviewNote || 'Sin nota',
+              },
+            });
+            return jsonResponse({ ok: true, status: 'rejected' });
+          }
+
+          // Approve: apply the sanction in AdvancedBan atomically
+          let punishmentType: string;
+          let isInstantKick = false;
+          if (rawKind === 'ban') punishmentType = durationMs === -1 ? 'BAN' : 'TEMP_BAN';
+          else if (rawKind === 'mute') punishmentType = durationMs === -1 ? 'MUTE' : 'TEMP_MUTE';
+          else if (rawKind === 'warning')
+            punishmentType = durationMs === -1 ? 'WARNING' : 'TEMP_WARNING';
+          else {
+            punishmentType = 'KICK';
+            isInstantKick = true;
+          }
+
+          const endMs = isInstantKick ? now : durationMs === -1 ? -1 : now + durationMs;
+          const calculation = isInstantKick ? 'none' : formatCalculationLabel(durationMs);
+
+          let uuid = computeOfflineUuid(targetName);
+          const [uuidRows] = await conn.query(
+            `SELECT uuid FROM \`${historyTable}\` WHERE LOWER(name) = LOWER(?) AND uuid IS NOT NULL AND uuid <> '' ORDER BY start DESC LIMIT 1`,
+            [targetName]
+          );
+          if (Array.isArray(uuidRows) && uuidRows.length > 0) {
+            const found = (uuidRows[0] as { uuid?: string }).uuid;
+            if (found && found.trim()) uuid = found.trim();
+          }
+
+          await conn.beginTransaction();
+          try {
+            const [claimRes] = await conn.query(
+              `UPDATE \`panel_sanction_requests\`
+               SET status = 'approved', reviewed_by = ?, reviewed_role = ?, reviewed_at = ?, review_note = ?
+               WHERE id = ? AND status = 'pending'`,
+              [admin.sub, admin.role, now, reviewNote || null, id]
+            );
+            if ((claimRes as ResultSetHeader).affectedRows === 0) {
+              await conn.rollback();
+              return jsonResponse({ error: 'Esta solicitud ya fue revisada.' }, 409);
+            }
+
+            let createdId: number | string = 0;
+            if (!isInstantKick) {
+              if (rawKind === 'ban') {
+                await conn.query(
+                  `DELETE FROM \`${activeTable}\` WHERE LOWER(name) = LOWER(?) AND UPPER(punishmentType) IN ('BAN','TEMP_BAN')`,
+                  [targetName]
+                );
+              } else if (rawKind === 'mute') {
+                await conn.query(
+                  `DELETE FROM \`${activeTable}\` WHERE LOWER(name) = LOWER(?) AND UPPER(punishmentType) IN ('MUTE','TEMP_MUTE')`,
+                  [targetName]
+                );
+              }
+              const [insertActive] = await conn.query(
+                `INSERT INTO \`${activeTable}\` (name, uuid, reason, operator, punishmentType, start, end, calculation)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+                [targetName, uuid, reasonValue, requesterUsername, punishmentType, now, endMs, calculation]
+              );
+              createdId = Number((insertActive as ResultSetHeader).insertId);
+            }
+            const [insertHistory] = await conn.query(
+              `INSERT INTO \`${historyTable}\` (name, uuid, reason, operator, punishmentType, start, end, calculation)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+              [targetName, uuid, reasonValue, requesterUsername, punishmentType, now, endMs, calculation]
+            );
+            if (!createdId) createdId = Number((insertHistory as ResultSetHeader).insertId);
+
+            await conn.query(
+              `UPDATE \`panel_sanction_requests\` SET applied_punishment_id = ? WHERE id = ?`,
+              [String(createdId), id]
+            );
+
+            await logAuditEvent(conn, {
+              actorUsername: admin.sub,
+              actorRole: admin.role,
+              action: 'request.approve',
+              category: 'sanction',
+              targetName,
+              targetId: String(createdId),
+              summary: `${describePunishmentType(punishmentType)} aprobado para ${targetName} (solicitó ${requesterUsername})`,
+              details: {
+                solicitadaPor: requesterUsername,
+                aprobadaPor: admin.sub,
+                tipo: describePunishmentType(punishmentType),
+                duracion: isInstantKick ? 'Instantánea' : durationMs === -1 ? 'Permanente' : calculation,
+                motivo: cleanReason,
+                notaRevision: reviewNote || 'Sin nota',
+              },
+            });
+            await conn.commit();
+            return jsonResponse({ ok: true, status: 'approved', appliedPunishmentId: String(createdId) });
+          } catch (txErr) {
+            await conn.rollback();
+            throw txErr;
+          }
+        })) || jsonResponse({ error: 'Base de datos no disponible.' }, 503)
+      );
+    } catch {
+      return jsonResponse({ error: 'No se pudo procesar la revisión de la solicitud.' }, 500);
+    }
+  }
+
+  const reqDeleteMatch = pathname.match(/^\/api\/sanction-requests\/(\d+)$/);
+  if (reqDeleteMatch && method === 'DELETE') {
+    const id = Number(reqDeleteMatch[1]);
+    if (!Number.isInteger(id) || id <= 0) return jsonResponse({ error: 'ID inválido.' }, 400);
+    if (!hasDbConfig(env)) return jsonResponse({ error: 'Base de datos no disponible.' }, 503);
+    const accountKey = getAccountKey(admin.sub, admin.src, admin.uid);
+    try {
+      return (
+        (await withDb(env, async (conn) => {
+          await ensureTables(conn);
+          const [rows] = await conn.query(
+            `SELECT id, requester_account_key, status FROM \`panel_sanction_requests\` WHERE id = ? LIMIT 1`,
+            [id]
+          );
+          const row = Array.isArray(rows)
+            ? (rows[0] as { id?: number; requester_account_key?: string; status?: string } | undefined)
+            : undefined;
+          if (!row) return jsonResponse({ error: 'Solicitud no encontrada.' }, 404);
+          if (row.status !== 'pending') {
+            return jsonResponse({ error: 'Solo puedes cancelar solicitudes pendientes.' }, 409);
+          }
+          if (!isOwner(admin) && row.requester_account_key !== accountKey) {
+            return jsonResponse({ error: 'No puedes cancelar la solicitud de otro staff.' }, 403);
+          }
+          await conn.query(`DELETE FROM \`panel_sanction_requests\` WHERE id = ?`, [id]);
+          return jsonResponse({ ok: true });
+        })) || jsonResponse({ error: 'Base de datos no disponible.' }, 503)
+      );
+    } catch {
+      return jsonResponse({ error: 'No se pudo cancelar la solicitud.' }, 500);
     }
   }
 

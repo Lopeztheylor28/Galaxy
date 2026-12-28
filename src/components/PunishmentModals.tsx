@@ -46,6 +46,7 @@ interface CreatePunishmentModalProps {
   isOpen: boolean;
   token: string;
   operatorName: string;
+  mode?: 'direct' | 'request';
   onUnauthorized: (notice: string) => void;
   onCreated: () => void;
   onClose: () => void;
@@ -55,16 +56,19 @@ export function CreatePunishmentModal({
   isOpen,
   token,
   operatorName,
+  mode = 'direct',
   onUnauthorized,
   onCreated,
   onClose,
 }: CreatePunishmentModalProps) {
+  const isRequestMode = mode === 'request';
   const [name, setName] = useState('');
   const [kind, setKind] = useState<'ban' | 'mute' | 'warning' | 'kick'>('ban');
   const [durationPreset, setDurationPreset] = useState('permanent');
   const [customAmount, setCustomAmount] = useState('2');
   const [customUnit, setCustomUnit] = useState<'hours' | 'days'>('days');
   const [reason, setReason] = useState('');
+  const [evidence, setEvidence] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
@@ -108,18 +112,28 @@ export function CreatePunishmentModal({
 
     setSubmitting(true);
     try {
-      const res = await fetch('/api/punishments', {
+      const endpoint = isRequestMode ? '/api/sanction-requests' : '/api/punishments';
+      const payload = isRequestMode
+        ? {
+            name: cleanName,
+            kind,
+            durationMs,
+            reason: reason.trim(),
+            evidence: evidence.trim(),
+          }
+        : {
+            name: cleanName,
+            kind,
+            durationMs,
+            reason: reason.trim(),
+          };
+      const res = await fetch(endpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({
-          name: cleanName,
-          kind,
-          durationMs,
-          reason: reason.trim(),
-        }),
+        body: JSON.stringify(payload),
       });
       if (res.status === 401) {
         onUnauthorized('Tu sesión ha expirado. Inicia sesión nuevamente.');
@@ -127,12 +141,18 @@ export function CreatePunishmentModal({
       }
       const data = (await res.json()) as { error?: string };
       if (!res.ok) {
-        setErrorMsg(data.error || 'No se pudo aplicar la sanción.');
+        setErrorMsg(
+          data.error ||
+            (isRequestMode
+              ? 'No se pudo enviar la solicitud.'
+              : 'No se pudo aplicar la sanción.')
+        );
         return;
       }
 
       setName('');
       setReason('');
+      setEvidence('');
       setDurationPreset('permanent');
       onCreated();
       onClose();
@@ -152,7 +172,7 @@ export function CreatePunishmentModal({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-lg bg-[#0F0B1F] border border-violet-200/[0.14] rounded-lg p-6 sm:p-7 shadow-2xl"
+        className="w-full max-w-lg max-h-[92vh] overflow-y-auto bg-[#0F0B1F] border border-violet-200/[0.14] rounded-lg p-6 sm:p-7 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-4 mb-5">
@@ -161,11 +181,20 @@ export function CreatePunishmentModal({
               id="create-punishment-title"
               className="font-display text-2xl font-bold text-white"
             >
-              Nueva sanción
+              {isRequestMode ? 'Solicitar sanción' : 'Nueva sanción'}
             </h2>
             <p className="text-xs text-slate-400 mt-1">
-              Se registrará en AdvancedBan a nombre de{' '}
-              <span className="font-mono text-[#7DD3FC]">{operatorName}</span>.
+              {isRequestMode ? (
+                <>
+                  Se enviará a revisión de un encargado antes de aplicarse en AdvancedBan. Solicitante:{' '}
+                  <span className="font-mono text-[#7DD3FC]">{operatorName}</span>.
+                </>
+              ) : (
+                <>
+                  Se registrará en AdvancedBan a nombre de{' '}
+                  <span className="font-mono text-[#7DD3FC]">{operatorName}</span>.
+                </>
+              )}
             </p>
           </div>
           <button
@@ -273,6 +302,23 @@ export function CreatePunishmentModal({
             />
           </div>
 
+          {isRequestMode && (
+            <div>
+              <label htmlFor="punish-evidence" className="block text-xs font-medium text-slate-300 mb-1.5">
+                Pruebas o enlace (opcional)
+              </label>
+              <input
+                id="punish-evidence"
+                type="text"
+                value={evidence}
+                onChange={(e) => setEvidence(e.target.value)}
+                maxLength={300}
+                placeholder="Ej. https://imgur.com/... o explicación para el encargado"
+                className="w-full px-3.5 py-2.5 text-sm bg-[#070612] border border-violet-200/[0.14] rounded-md text-white placeholder:text-slate-500 focus:border-[#A855F7]"
+              />
+            </div>
+          )}
+
           {errorMsg && (
             <p role="alert" className="text-sm text-red-300">
               {errorMsg}
@@ -295,8 +341,10 @@ export function CreatePunishmentModal({
               {submitting ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-                  Aplicando...
+                  {isRequestMode ? 'Enviando...' : 'Aplicando...'}
                 </>
+              ) : isRequestMode ? (
+                'Enviar a revisión'
               ) : (
                 'Aplicar sanción'
               )}

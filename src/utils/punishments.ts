@@ -250,7 +250,7 @@ export function exportPunishmentsCsv(records: PunishmentRecord[]): void {
 }
 
 export type AuditCategoryFilter = 'all' | 'sanction' | 'edit' | 'unban' | 'team' | 'security';
-export type AuditRoleFilter = 'all' | 'owner' | 'senior';
+export type AuditRoleFilter = 'all' | 'owner' | 'senior' | 'staff';
 
 export interface AuditLogRecord {
   id: number | string;
@@ -286,6 +286,16 @@ export function formatAuditAction(action: string): string {
       return 'Kick eliminado';
     case 'punishment.delete_history':
       return 'Historial eliminado';
+    case 'request.create':
+      return 'Solicitud enviada';
+    case 'request.approve':
+      return 'Solicitud aprobada';
+    case 'request.reject':
+      return 'Solicitud rechazada';
+    case 'announcement.create':
+      return 'Anuncio publicado';
+    case 'announcement.delete':
+      return 'Anuncio eliminado';
     case 'team.invite_create':
       return 'Invitación creada';
     case 'team.invite_revoke':
@@ -305,10 +315,93 @@ export function formatAuditAction(action: string): string {
   }
 }
 
-export function formatRoleLabel(role: 'owner' | 'senior' | 'staff'): string {
+export type PanelRole = 'owner' | 'senior' | 'staff';
+
+export function formatRoleLabel(role: PanelRole): string {
   if (role === 'owner') return 'Dueño';
   if (role === 'senior') return 'Encargado';
   return 'Staff';
+}
+
+export function getRoleTextClass(role: PanelRole): string {
+  if (role === 'owner') return 'text-amber-300';
+  if (role === 'senior') return 'text-[#D8B4FE]';
+  return 'text-[#7DD3FC]';
+}
+
+export function getRoleDotClass(role: PanelRole): string {
+  if (role === 'owner') return 'bg-amber-400';
+  if (role === 'senior') return 'bg-purple-400';
+  return 'bg-sky-400';
+}
+
+export function getRoleBadgeClass(role: PanelRole): string {
+  if (role === 'owner') {
+    return 'bg-amber-500/12 text-amber-200 border border-amber-400/35';
+  }
+  if (role === 'senior') {
+    return 'bg-purple-500/15 text-[#E9D5FF] border border-purple-400/35';
+  }
+  return 'bg-sky-500/12 text-[#BAE6FD] border border-sky-400/35';
+}
+
+export interface AnnouncementItem {
+  id: number;
+  createdAt: number;
+  authorUsername: string;
+  authorRole: PanelRole;
+  title: string;
+  message: string;
+  targetRole: 'all' | 'senior' | 'staff';
+  priority: 'normal' | 'important' | 'urgent';
+  pinned: boolean;
+  isRead: boolean;
+  readCount?: number;
+}
+
+export interface SanctionRequestItem {
+  id: number;
+  createdAt: number;
+  requesterUsername: string;
+  requesterRole: PanelRole;
+  targetName: string;
+  kind: 'ban' | 'mute' | 'warning' | 'kick';
+  durationMs: number;
+  reason: string;
+  evidence: string | null;
+  status: 'pending' | 'approved' | 'rejected';
+  reviewedBy: string | null;
+  reviewedRole: 'owner' | 'senior' | null;
+  reviewedAt: number | null;
+  reviewNote: string | null;
+  appliedPunishmentId: string | null;
+}
+
+export function formatRequestDuration(durationMs: number, kind: SanctionRequestItem['kind']): string {
+  if (kind === 'kick') return 'Instantánea';
+  if (durationMs === -1) return 'Permanente';
+  if (!Number.isFinite(durationMs) || durationMs <= 0) return 'Temporal';
+  const totalMin = Math.round(durationMs / 60000);
+  if (totalMin < 60) return `${totalMin} min`;
+  const totalHours = Math.round(totalMin / 60);
+  if (totalHours < 48) return `${totalHours} h`;
+  const totalDays = Math.round(totalHours / 24);
+  return `${totalDays} días`;
+}
+
+export function formatRequestKind(kind: SanctionRequestItem['kind']): string {
+  switch (kind) {
+    case 'ban':
+      return 'Baneo';
+    case 'mute':
+      return 'Mute';
+    case 'warning':
+      return 'Advertencia';
+    case 'kick':
+      return 'Expulsión';
+    default:
+      return kind;
+  }
 }
 
 export interface MetricsRankingItem {

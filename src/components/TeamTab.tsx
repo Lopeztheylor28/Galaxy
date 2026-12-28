@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Check, Copy, KeyRound, Link2, Loader2, Trash2, UserCheck, UserX } from 'lucide-react';
-import { formatDateTime } from '../utils/punishments';
+import { formatDateTime, getRoleBadgeClass, getRoleDotClass } from '../utils/punishments';
 
 interface StaffUser {
   id: number;
@@ -357,8 +357,8 @@ export function TeamTab({ token, onUnauthorized }: TeamTabProps) {
               onChange={(e) => setTargetRole(e.target.value as 'senior' | 'staff')}
               className="w-full px-3 py-2.5 text-sm bg-[#070612] border border-violet-200/[0.14] rounded-md text-white focus:border-[#A855F7]"
             >
-              <option value="staff" className="bg-[#0F0B1F]">Staff (solo ver)</option>
-              <option value="senior" className="bg-[#0F0B1F]">Encargado (sancionar)</option>
+              <option value="staff" className="bg-[#0F0B1F]">Staff (solicita sanción)</option>
+              <option value="senior" className="bg-[#0F0B1F]">Encargado (aprueba/sanciona)</option>
             </select>
           </div>
 
@@ -526,10 +526,10 @@ export function TeamTab({ token, onUnauthorized }: TeamTabProps) {
                         onChange={(e) =>
                           handleChangeRole(user, e.target.value as 'senior' | 'staff')
                         }
-                        className="px-2.5 py-1.5 text-xs font-medium bg-[#070612] border border-violet-200/[0.14] rounded text-slate-200 focus:border-[#A855F7]"
+                        className={`px-2.5 py-1.5 text-xs font-semibold rounded focus:border-[#A855F7] ${getRoleBadgeClass(user.role)}`}
                       >
-                        <option value="staff" className="bg-[#0F0B1F]">Staff (solo ver)</option>
-                        <option value="senior" className="bg-[#0F0B1F]">Encargado (sancionar)</option>
+                        <option value="staff" className="bg-[#0F0B1F] text-[#BAE6FD]">Staff (solicita sanción)</option>
+                        <option value="senior" className="bg-[#0F0B1F] text-[#E9D5FF]">Encargado (aprueba/sanciona)</option>
                       </select>
                     </td>
                     <td className="py-3.5 px-4 whitespace-nowrap text-xs">
@@ -648,8 +648,11 @@ export function TeamTab({ token, onUnauthorized }: TeamTabProps) {
                   return (
                     <tr key={inv.id} className="hover:bg-white/[0.02]">
                       <td className="py-3 px-6 text-slate-200">{inv.label}</td>
-                      <td className="py-3 px-4 text-xs text-slate-300 whitespace-nowrap">
-                        {inv.targetRole === 'senior' ? 'Encargado' : 'Staff'}
+                      <td className="py-3 px-4 text-xs whitespace-nowrap">
+                        <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded font-semibold ${getRoleBadgeClass(inv.targetRole)}`}>
+                          <span className={`h-1.5 w-1.5 rounded-full ${getRoleDotClass(inv.targetRole)}`} aria-hidden="true" />
+                          {inv.targetRole === 'senior' ? 'Encargado' : 'Staff'}
+                        </span>
                       </td>
                       <td className="py-3 px-4 font-mono text-xs text-slate-300 tabular-nums whitespace-nowrap">
                         {inv.usesCount} / {inv.maxUses}
