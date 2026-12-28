@@ -27,12 +27,14 @@ export interface Env {
   ADVANCEDBAN_DB_PASSWORD?: string;
   ADVANCEDBAN_DB_NAME?: string;
   ADVANCEDBAN_DB_SSL?: string;
+  // Optional Discord Webhook secret for instant security alerts
+  DISCORD_WEBHOOK_URL?: string;
 }
 
 type StatusFilter = 'all' | 'active' | 'history';
 type TypeFilter = 'all' | 'ban' | 'mute' | 'warning' | 'kick';
 type UserRole = 'owner' | 'senior' | 'staff';
-type AuditCategory = 'sanction' | 'edit' | 'unban' | 'team';
+type AuditCategory = 'sanction' | 'edit' | 'unban' | 'team' | 'security';
 
 interface PunishmentRow {
   id: number | string;
@@ -55,6 +57,9 @@ interface StaffUserRow {
   active: number;
   created_at: number;
   last_login_at: number | null;
+  session_version?: number;
+  last_ip?: string | null;
+  last_country?: string | null;
 }
 
 interface InviteRow {
@@ -90,6 +95,7 @@ interface AuthSessionPayload {
   role: UserRole;
   src: 'env' | 'db';
   uid?: number;
+  sv?: number;
 }
 
 const TOKEN_TTL_MS = 8 * 60 * 60 * 1000;
@@ -210,6 +216,87 @@ function getClientKey(request: Request): string {
     request.headers.get('x-forwarded-for')?.split(',')[0].trim() ||
     'unknown'
   );
+}
+
+function getClientCountry(request: Request): string | null {
+  const raw = (request.headers.get('cf-ipcountry') || '').trim().toUpperCase();
+  if (/^[A-Z]{2}$/.test(raw) && raw !== 'XX' && raw !== 'T1') return raw;
+  return null;
+}
+
+function maskIp(ip: string): string {
+  const clean = ip.trim();
+  if (!clean || clean === 'unknown') return 'Desconocida';
+  if (clean.includes('.')) {
+    const parts = clean.split('.');
+    if (parts.length === 4) return `${parts[0]}.${parts[1]}.*.*`;
+  }
+  if (clean.includes(':')) {
+    const parts = clean.split(':').filter(Boolean);
+    return `${parts.slice(0, 2).join(':')}:*:*`;
+  }
+  return 'Oculta';
+}
+
+function getIpPrefix(ip: string): string {
+  const clean = ip.trim();
+  if (clean.includes('.')) {
+    const parts = clean.split('.');
+    if (parts.length === 4) return `${parts[0]}.${parts[1]}`;
+  }
+  if (clean.includes(':')) {
+    return clean.split(':').filter(Boolean).slice(0, 2).join(':');
+  }
+  return clean;
+}
+
+async function sendDiscordAlert(
+  env: Env,
+  payload: {
+    title: string;
+    description: string;
+    color?: number;
+    fields?: Array<{ name: string; value: string; inline?: boolean }>;
+  }
+): Promise<void> {
+  const rawUrl = (env.DISCORD_WEBHOOK_URL || '').trim();
+  if (
+    !rawUrl ||
+    (!rawUrl.startsWith('https://discord.com/api/webhooks/') &&
+      !rawUrl.startsWith('https://discordapp.com/api/webhooks/'))
+  ) {
+    return;
+  }
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3500);
+    await fetch(rawUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({
+        username: 'GalaxyMC Seguridad',
+        embeds: [
+          {
+            title: payload.title.slice(0, 200),
+            description: payload.description.slice(0, 1000),
+            color: payload.color ?? 0xa855f7,
+            fields: (payload.fields || []).slice(0, 8).map((f) => ({
+              name: f.name.slice(0, 100),
+              value: f.value.slice(0, 300),
+              inline: Boolean(f.inline),
+            })),
+            timestamp: new Date().toISOString(),
+            footer: { text: 'Galaxy Network · Panel de sanciones' },
+          },
+        ],
+      }),
+    });
+    clearTimeout(timer);
+  } catch {
+    // Non-blocking: never break auth/admin actions if Discord is unreachable
+  }
 }
 
 function checkRateLimit(key: string): { allowed: boolean; waitSeconds: number } {
@@ -351,6 +438,31 @@ async function ensureTables(conn: Connection): Promise<void> {
     }
   } catch {
     // Ignore if ALTER is unavailable
+  }
+
+  // Backward-compatible security columns for panel_users
+  for (const col of [
+    {
+      name: 'session_version',
+      sql: `ALTER TABLE \`panel_users\` ADD COLUMN \`session_version\` INT UNSIGNED NOT NULL DEFAULT 1`,
+    },
+    {
+      name: 'last_ip',
+      sql: `ALTER TABLE \`panel_users\` ADD COLUMN \`last_ip\` VARCHAR(64) NULL`,
+    },
+    {
+      name: 'last_country',
+      sql: `ALTER TABLE \`panel_users\` ADD COLUMN \`last_country\` VARCHAR(8) NULL`,
+    },
+  ]) {
+    try {
+      const [colRows] = await conn.query(`SHOW COLUMNS FROM \`panel_users\` LIKE ?`, [col.name]);
+      if (Array.isArray(colRows) && colRows.length === 0) {
+        await conn.query(col.sql);
+      }
+    } catch {
+      // Ignore if ALTER is unavailable
+    }
   }
 
   await conn.query(`
@@ -584,14 +696,24 @@ async function authenticate(
         }
         if (payload.src === 'db' && typeof payload.uid === 'number') {
           const [uRows] = await conn.query(
-            `SELECT id, active, role FROM \`panel_users\` WHERE id = ? LIMIT 1`,
+            `SELECT id, active, role, session_version FROM \`panel_users\` WHERE id = ? LIMIT 1`,
             [payload.uid]
           );
           const row = Array.isArray(uRows)
-            ? (uRows[0] as { id: number; active: number; role: string } | undefined)
+            ? (uRows[0] as
+                | { id: number; active: number; role: string; session_version?: number }
+                | undefined)
             : undefined;
           if (!row || Number(row.active) !== 1) {
             return { ok: false as const, message: 'Tu cuenta fue desactivada o eliminada.' };
+          }
+          const dbSv = Number(row.session_version || 1);
+          const tokenSv = Number(payload.sv || 1);
+          if (tokenSv !== dbSv) {
+            return {
+              ok: false as const,
+              message: 'Tu sesión fue revocada por un administrador. Inicia sesión nuevamente.',
+            };
           }
           payload.role = row.role === 'senior' ? 'senior' : 'staff';
         }
@@ -808,7 +930,15 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
 
             const exp = Date.now() + TOKEN_TTL_MS;
             const token = signSessionToken(
-              { sub: rawUser, jti: crypto.randomUUID(), exp, role: assignedRole, src: 'db', uid },
+              {
+                sub: rawUser,
+                jti: crypto.randomUUID(),
+                exp,
+                role: assignedRole,
+                src: 'db',
+                uid,
+                sv: 1,
+              },
               secret
             );
             return jsonResponse(
@@ -880,7 +1010,7 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
         const res = await withDb(env, async (conn) => {
           await ensureTables(conn);
           const [rows] = await conn.query(
-            `SELECT id, username, password_salt, password_hash, role, active
+            `SELECT id, username, password_salt, password_hash, role, active, last_login_at, session_version, last_ip, last_country
              FROM \`panel_users\` WHERE LOWER(username) = LOWER(?) LIMIT 1`,
             [rawUser]
           );
@@ -898,12 +1028,67 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
               403
             );
           }
-          await conn.query(`UPDATE \`panel_users\` SET last_login_at = ? WHERE id = ?`, [
-            Date.now(),
-            staff.id,
-          ]);
-          clearAttempts(clientKey);
+
+          const currentCountry = getClientCountry(request);
+          const currentMaskedIp = maskIp(clientKey);
+          const prevCountry = staff.last_country || null;
+          const prevMaskedIp = staff.last_ip || null;
+          const hasPriorLogin = Boolean(staff.last_login_at);
+          const countryChanged = Boolean(
+            hasPriorLogin && prevCountry && currentCountry && prevCountry !== currentCountry
+          );
+          const ipPrefixChanged = Boolean(
+            hasPriorLogin &&
+              prevMaskedIp &&
+              currentMaskedIp !== 'Desconocida' &&
+              prevMaskedIp !== currentMaskedIp &&
+              (!prevCountry || !currentCountry || getIpPrefix(prevMaskedIp) !== getIpPrefix(currentMaskedIp))
+          );
+
           const resolvedRole: 'senior' | 'staff' = staff.role === 'senior' ? 'senior' : 'staff';
+          await conn.query(
+            `UPDATE \`panel_users\` SET last_login_at = ?, last_ip = ?, last_country = ? WHERE id = ?`,
+            [Date.now(), currentMaskedIp, currentCountry, staff.id]
+          );
+
+          if (countryChanged || ipPrefixChanged) {
+            const prevLoc = [prevCountry, prevMaskedIp].filter(Boolean).join(' · ') || 'Desconocida';
+            const nextLoc = [currentCountry, currentMaskedIp].filter(Boolean).join(' · ') || 'Desconocida';
+            await logAuditEvent(conn, {
+              actorUsername: staff.username,
+              actorRole: resolvedRole,
+              action: 'security.new_location',
+              category: 'security',
+              targetName: staff.username,
+              targetId: staff.id,
+              summary: countryChanged
+                ? `Inicio de sesión desde un país distinto (${prevLoc} → ${nextLoc})`
+                : `Inicio de sesión desde una red distinta (${prevLoc} → ${nextLoc})`,
+              details: {
+                ubicacionAnterior: prevLoc,
+                ubicacionNueva: nextLoc,
+                rango: resolvedRole === 'senior' ? 'Encargado' : 'Staff',
+              },
+            });
+            await sendDiscordAlert(env, {
+              title: countryChanged
+                ? '⚠️ Inicio de sesión desde otro país'
+                : '⚠️ Inicio de sesión desde otra red',
+              description: `La cuenta **${staff.username}** (${resolvedRole === 'senior' ? 'Encargado' : 'Staff'}) inició sesión desde una ubicación distinta a la habitual.`,
+              color: countryChanged ? 0xef4444 : 0xf59e0b,
+              fields: [
+                { name: 'Ubicación anterior', value: prevLoc, inline: true },
+                { name: 'Ubicación nueva', value: nextLoc, inline: true },
+                {
+                  name: 'Acción recomendada',
+                  value: 'Si no reconoces este acceso, pulsa **Revocar sesiones** o **Suspender** en Equipo.',
+                  inline: false,
+                },
+              ],
+            });
+          }
+
+          clearAttempts(clientKey);
           const exp = Date.now() + TOKEN_TTL_MS;
           const token = signSessionToken(
             {
@@ -913,6 +1098,7 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
               role: resolvedRole,
               src: 'db',
               uid: staff.id,
+              sv: Number(staff.session_version || 1),
             },
             secret
           );
@@ -1029,7 +1215,7 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
         (await withDb(env, async (conn) => {
           await ensureTables(conn);
           const [userRows] = await conn.query(
-            `SELECT id, username, role, active, created_at, last_login_at
+            `SELECT id, username, role, active, created_at, last_login_at, session_version, last_ip, last_country
              FROM \`panel_users\` ORDER BY created_at DESC`
           );
           const [inviteRows] = await conn.query(
@@ -1046,6 +1232,9 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
                 active: Number(row.active) === 1,
                 createdAt: Number(row.created_at),
                 lastLoginAt: row.last_login_at ? Number(row.last_login_at) : null,
+                lastIp: row.last_ip || null,
+                lastCountry: row.last_country || null,
+                sessionVersion: Number(row.session_version || 1),
               };
             }),
             invites: (Array.isArray(inviteRows) ? inviteRows : []).map((inv) => {
@@ -1290,6 +1479,61 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
       return jsonResponse({ ok: true });
     } catch {
       return jsonResponse({ error: 'No se pudo eliminar el usuario.' }, 500);
+    }
+  }
+
+  // Owner-only: Panic button / instant session revocation for a staff user
+  const revokeSessionsMatch = pathname.match(/^\/api\/team\/users\/(\d+)\/revoke-sessions$/);
+  if (revokeSessionsMatch && method === 'POST') {
+    if (!isOwner(admin)) {
+      return jsonResponse({ error: 'Solo el dueño principal puede realizar esta acción.' }, 403);
+    }
+    const id = Number(revokeSessionsMatch[1]);
+    if (!hasDbConfig(env) || !Number.isInteger(id) || id <= 0) {
+      return jsonResponse({ error: 'Usuario no válido.' }, 400);
+    }
+    try {
+      return (
+        (await withDb(env, async (conn) => {
+          await ensureTables(conn);
+          const [uRows] = await conn.query(
+            `SELECT username, role, session_version FROM \`panel_users\` WHERE id = ? LIMIT 1`,
+            [id]
+          );
+          const userRow = Array.isArray(uRows)
+            ? (uRows[0] as { username: string; role: string; session_version?: number } | undefined)
+            : undefined;
+          if (!userRow) return jsonResponse({ error: 'Usuario no encontrado.' }, 404);
+
+          await conn.query(
+            `UPDATE \`panel_users\` SET session_version = COALESCE(session_version, 1) + 1 WHERE id = ?`,
+            [id]
+          );
+          await logAuditEvent(conn, {
+            actorUsername: admin.sub,
+            actorRole: admin.role,
+            action: 'security.revoke_sessions',
+            category: 'security',
+            targetName: userRow.username,
+            targetId: id,
+            summary: `Revocó al instante todas las sesiones activas de ${userRow.username}`,
+            details: {
+              rango: userRow.role === 'senior' ? 'Encargado' : 'Staff',
+            },
+          });
+          await sendDiscordAlert(env, {
+            title: '🛑 Sesiones revocadas',
+            description: `**${admin.sub}** cerró al instante todas las sesiones activas de **${userRow.username}**.`,
+            color: 0xa855f7,
+          });
+          return jsonResponse({
+            ok: true,
+            message: `Todas las sesiones activas de ${userRow.username} fueron cerradas.`,
+          });
+        })) || jsonResponse({ error: 'Sin base de datos configurada.' }, 503)
+      );
+    } catch {
+      return jsonResponse({ error: 'No se pudieron revocar las sesiones.' }, 500);
     }
   }
 
@@ -1885,6 +2129,289 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
     }
   }
 
+  // Owner & senior (Encargado): Staff Ranking & Punishment Metrics
+  if (pathname === '/api/metrics' && method === 'GET') {
+    if (!isModerator(admin)) {
+      return jsonResponse(
+        { error: 'Solo el dueño o los rangos superiores pueden ver las métricas.' },
+        403
+      );
+    }
+    if (!hasDbConfig(env)) {
+      return jsonResponse({
+        configured: false,
+        connected: false,
+        message: 'Configura Hyperdrive/MySQL para consultar las métricas.',
+        range: '30d',
+        summary: { total: 0, bans: 0, mutes: 0, warnings: 0, kicks: 0, activeOperators: 0 },
+        ranking: [],
+        daily: [],
+        hourly: Array.from({ length: 24 }, (_, hour) => ({ hour, count: 0 })),
+        topReasons: [],
+      });
+    }
+
+    const rawRange = searchParams.get('range');
+    const range: '7d' | '30d' | 'all' =
+      rawRange === '7d' || rawRange === 'all' ? rawRange : '30d';
+    const sinceMs =
+      range === '7d'
+        ? Date.now() - 7 * 24 * 3600 * 1000
+        : range === '30d'
+          ? Date.now() - 30 * 24 * 3600 * 1000
+          : 0;
+    const { activeTable, historyTable } = getTableNames(env);
+    const unionSql = `
+      SELECT p.id, p.name, p.reason, p.operator, p.punishmentType, p.start, p.end, 'active' AS source
+      FROM \`${activeTable}\` p
+      UNION ALL
+      SELECT h.id, h.name, h.reason, h.operator, h.punishmentType, h.start, h.end, 'history' AS source
+      FROM \`${historyTable}\` h
+      WHERE NOT EXISTS (
+        SELECT 1 FROM \`${activeTable}\` p
+        WHERE p.name = h.name
+          AND p.punishmentType = h.punishmentType
+          AND p.start = h.start
+      )
+    `;
+
+    try {
+      return (
+        (await withDb(env, async (conn) => {
+          const whereRange = sinceMs > 0 ? 'WHERE start >= ?' : '';
+          const rangeParams = sinceMs > 0 ? [sinceMs] : [];
+
+          const [rowsResult] = await conn.query(
+            `SELECT operator, punishmentType, reason, start
+             FROM (${unionSql}) AS ab ${whereRange}
+             ORDER BY start DESC LIMIT 5000`,
+            rangeParams
+          );
+          const rows = Array.isArray(rowsResult)
+            ? (rowsResult as Array<{
+                operator: string;
+                punishmentType: string;
+                reason: string;
+                start: number | string;
+              }>)
+            : [];
+
+          let bans = 0;
+          let mutes = 0;
+          let warnings = 0;
+          let kicks = 0;
+
+          const opMap = new Map<
+            string,
+            { operator: string; total: number; bans: number; mutes: number; warnings: number; kicks: number }
+          >();
+          const dayMap = new Map<string, number>();
+          const hourlyCounts = Array.from({ length: 24 }, () => 0);
+          const reasonMap = new Map<string, number>();
+
+          for (const r of rows) {
+            const op = String(r.operator || 'Consola').trim() || 'Consola';
+            const type = String(r.punishmentType || 'BAN').toUpperCase();
+            const isMute = type.includes('MUTE');
+            const isWarn = type.includes('WARN');
+            const isKick = type === 'KICK';
+
+            if (isMute) mutes += 1;
+            else if (isWarn) warnings += 1;
+            else if (isKick) kicks += 1;
+            else bans += 1;
+
+            const current = opMap.get(op) || {
+              operator: op,
+              total: 0,
+              bans: 0,
+              mutes: 0,
+              warnings: 0,
+              kicks: 0,
+            };
+            current.total += 1;
+            if (isMute) current.mutes += 1;
+            else if (isWarn) current.warnings += 1;
+            else if (isKick) current.kicks += 1;
+            else current.bans += 1;
+            opMap.set(op, current);
+
+            const startMs = safeTimestamp(r.start);
+            if (startMs > 0) {
+              const dt = new Date(startMs);
+              const dayKey = dt.toISOString().slice(0, 10);
+              dayMap.set(dayKey, (dayMap.get(dayKey) || 0) + 1);
+              hourlyCounts[dt.getUTCHours()] += 1;
+            }
+
+            const rawReason = String(r.reason || '').trim();
+            if (rawReason && rawReason.toLowerCase() !== 'none') {
+              const normalized = rawReason.slice(0, 60);
+              reasonMap.set(normalized, (reasonMap.get(normalized) || 0) + 1);
+            }
+          }
+
+          const daysCount = range === '7d' ? 7 : 14;
+          const daily: Array<{ date: string; label: string; count: number }> = [];
+          const nowDate = new Date();
+          for (let i = daysCount - 1; i >= 0; i -= 1) {
+            const d = new Date(
+              Date.UTC(nowDate.getUTCFullYear(), nowDate.getUTCMonth(), nowDate.getUTCDate() - i)
+            );
+            const key = d.toISOString().slice(0, 10);
+            daily.push({
+              date: key,
+              label: d.toLocaleDateString('es-ES', { day: '2-digit', month: 'short', timeZone: 'UTC' }),
+              count: dayMap.get(key) || 0,
+            });
+          }
+
+          const ranking = Array.from(opMap.values())
+            .sort((a, b) => b.total - a.total)
+            .slice(0, 12);
+
+          const topReasons = Array.from(reasonMap.entries())
+            .map(([reason, count]) => ({ reason, count }))
+            .sort((a, b) => b.count - a.count)
+            .slice(0, 6);
+
+          return jsonResponse({
+            configured: true,
+            connected: true,
+            range,
+            summary: {
+              total: rows.length,
+              bans,
+              mutes,
+              warnings,
+              kicks,
+              activeOperators: opMap.size,
+            },
+            ranking,
+            daily,
+            hourly: hourlyCounts.map((count, hour) => ({ hour, count })),
+            topReasons,
+          });
+        })) ||
+        jsonResponse({
+          configured: false,
+          connected: false,
+          range,
+          summary: { total: 0, bans: 0, mutes: 0, warnings: 0, kicks: 0, activeOperators: 0 },
+          ranking: [],
+          daily: [],
+          hourly: Array.from({ length: 24 }, (_, hour) => ({ hour, count: 0 })),
+          topReasons: [],
+        })
+      );
+    } catch {
+      return jsonResponse(
+        {
+          configured: true,
+          connected: false,
+          message: 'No se pudieron calcular las métricas en MySQL.',
+          range,
+          summary: { total: 0, bans: 0, mutes: 0, warnings: 0, kicks: 0, activeOperators: 0 },
+          ranking: [],
+          daily: [],
+          hourly: Array.from({ length: 24 }, (_, hour) => ({ hour, count: 0 })),
+          topReasons: [],
+        },
+        503
+      );
+    }
+  }
+
+  // Authenticated: Player full history dossier & privacy-safe UUID-based alts detection
+  const playerMatch = pathname.match(/^\/api\/players\/([a-zA-Z0-9_]{3,16})$/);
+  if (playerMatch && method === 'GET') {
+    const playerName = playerMatch[1];
+    if (!hasDbConfig(env)) {
+      return jsonResponse({ error: 'La base de datos MySQL no está configurada.' }, 503);
+    }
+    const { activeTable, historyTable } = getTableNames(env);
+    const unionSql = `
+      SELECT p.id, p.name, p.uuid, p.reason, p.operator, p.punishmentType, p.start, p.end, 'active' AS source
+      FROM \`${activeTable}\` p
+      UNION ALL
+      SELECT h.id, h.name, h.uuid, h.reason, h.operator, h.punishmentType, h.start, h.end, 'history' AS source
+      FROM \`${historyTable}\` h
+      WHERE NOT EXISTS (
+        SELECT 1 FROM \`${activeTable}\` p
+        WHERE p.name = h.name
+          AND p.punishmentType = h.punishmentType
+          AND p.start = h.start
+      )
+    `;
+
+    try {
+      return (
+        (await withDb(env, async (conn) => {
+          const [rowsResult] = await conn.query(
+            `SELECT id, name, uuid, reason, operator, punishmentType, start, end, source
+             FROM (${unionSql}) AS ab
+             WHERE LOWER(name) = LOWER(?)
+             ORDER BY start DESC
+             LIMIT 200`,
+            [playerName]
+          );
+          const rawRows = Array.isArray(rowsResult)
+            ? (rowsResult as Array<PunishmentRow & { uuid?: string | null }>)
+            : [];
+          const items = rawRows.map(sanitizeRow);
+
+          let uuid: string | null = null;
+          for (const r of rawRows) {
+            if (r.uuid && String(r.uuid).trim() && String(r.uuid).trim().toLowerCase() !== 'none') {
+              uuid = String(r.uuid).trim();
+              break;
+            }
+          }
+
+          // Privacy-safe alts detection: match only by shared UUID (never expose raw IPs)
+          let alts: Array<{ name: string; count: number }> = [];
+          if (uuid && !uuid.includes('.') && !uuid.includes(':')) {
+            const [altRows] = await conn.query(
+              `SELECT name, COUNT(*) AS cnt
+               FROM (${unionSql}) AS ab
+               WHERE uuid = ? AND LOWER(name) <> LOWER(?)
+               GROUP BY name
+               ORDER BY cnt DESC
+               LIMIT 10`,
+              [uuid, playerName]
+            );
+            if (Array.isArray(altRows)) {
+              alts = (altRows as Array<{ name: string; cnt: number }>)
+                .map((a) => ({ name: String(a.name || '').trim(), count: Number(a.cnt || 0) }))
+                .filter((a) => a.name && !/^\d{1,3}(\.\d{1,3}){3}$/.test(a.name));
+            }
+          }
+
+          const counts = { total: 0, active: 0, bans: 0, mutes: 0, warnings: 0, kicks: 0 };
+          for (const item of items) {
+            counts.total += 1;
+            if (item.active) counts.active += 1;
+            const upper = item.punishmentType.toUpperCase();
+            if (upper.includes('MUTE')) counts.mutes += 1;
+            else if (upper.includes('WARN')) counts.warnings += 1;
+            else if (upper === 'KICK') counts.kicks += 1;
+            else counts.bans += 1;
+          }
+
+          return jsonResponse({
+            name: items[0]?.name || playerName,
+            uuid,
+            counts,
+            history: items,
+            alts,
+          });
+        })) || jsonResponse({ error: 'Sin base de datos configurada.' }, 503)
+      );
+    } catch {
+      return jsonResponse({ error: 'No se pudo cargar la ficha del jugador.' }, 503);
+    }
+  }
+
   // Owner-only Audit Log query
   if (pathname === '/api/audit-logs' && method === 'GET') {
     if (!isOwner(admin)) {
@@ -1899,7 +2426,7 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
         total: 0,
         page: 1,
         limit: 20,
-        counts: { total: 0, sanctions: 0, edits: 0, unbans: 0, team: 0 },
+        counts: { total: 0, sanctions: 0, edits: 0, unbans: 0, team: 0, security: 0 },
       });
     }
 
@@ -1919,7 +2446,8 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
       rawCategory === 'sanction' ||
       rawCategory === 'edit' ||
       rawCategory === 'unban' ||
-      rawCategory === 'team'
+      rawCategory === 'team' ||
+      rawCategory === 'security'
     ) {
       clauses.push('category = ?');
       params.push(rawCategory);
@@ -1956,7 +2484,8 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
                SUM(CASE WHEN category = 'sanction' THEN 1 ELSE 0 END) AS sanctions,
                SUM(CASE WHEN category = 'edit' THEN 1 ELSE 0 END) AS edits,
                SUM(CASE WHEN category = 'unban' THEN 1 ELSE 0 END) AS unbans,
-               SUM(CASE WHEN category = 'team' THEN 1 ELSE 0 END) AS team
+               SUM(CASE WHEN category = 'team' THEN 1 ELSE 0 END) AS team,
+               SUM(CASE WHEN category = 'security' THEN 1 ELSE 0 END) AS security
              FROM \`panel_audit_logs\``
           );
 
@@ -2011,6 +2540,7 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
               edits: Number(statsRow?.edits || 0),
               unbans: Number(statsRow?.unbans || 0),
               team: Number(statsRow?.team || 0),
+              security: Number(statsRow?.security || 0),
             },
           });
         })) ||
@@ -2022,7 +2552,7 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
           total: 0,
           page: 1,
           limit: 20,
-          counts: { total: 0, sanctions: 0, edits: 0, unbans: 0, team: 0 },
+          counts: { total: 0, sanctions: 0, edits: 0, unbans: 0, team: 0, security: 0 },
         })
       );
     } catch {
@@ -2035,7 +2565,7 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
           total: 0,
           page: 1,
           limit: 20,
-          counts: { total: 0, sanctions: 0, edits: 0, unbans: 0, team: 0 },
+          counts: { total: 0, sanctions: 0, edits: 0, unbans: 0, team: 0, security: 0 },
         },
         503
       );

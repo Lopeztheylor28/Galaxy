@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Check, Copy, Link2, Loader2, Trash2, UserCheck, UserX } from 'lucide-react';
+import { Check, Copy, KeyRound, Link2, Loader2, Trash2, UserCheck, UserX } from 'lucide-react';
 import { formatDateTime } from '../utils/punishments';
 
 interface StaffUser {
@@ -9,6 +9,9 @@ interface StaffUser {
   active: boolean;
   createdAt: number;
   lastLoginAt: number | null;
+  sessionVersion?: number;
+  lastIp?: string | null;
+  lastCountry?: string | null;
 }
 
 interface InviteItem {
@@ -43,6 +46,9 @@ export function TeamTab({ token, onUnauthorized }: TeamTabProps) {
   const [createdUrl, setCreatedUrl] = useState('');
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [refreshTick, setRefreshTick] = useState(0);
+  const [confirmRevokeId, setConfirmRevokeId] = useState<number | null>(null);
+  const [revokingId, setRevokingId] = useState<number | null>(null);
+  const [noticeMsg, setNoticeMsg] = useState('');
 
   useEffect(() => {
     let cancelled = false;
@@ -206,6 +212,34 @@ export function TeamTab({ token, onUnauthorized }: TeamTabProps) {
     }
   };
 
+  const handleRevokeSessions = async (user: StaffUser) => {
+    setErrorMsg('');
+    setNoticeMsg('');
+    setRevokingId(user.id);
+    try {
+      const res = await fetch(`/api/team/users/${user.id}/revoke-sessions`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.status === 401) {
+        onUnauthorized('Tu sesión ha expirado. Inicia sesión nuevamente.');
+        return;
+      }
+      const data = (await res.json()) as { message?: string; error?: string };
+      if (!res.ok) {
+        setErrorMsg(data.error || 'No se pudieron cerrar las sesiones.');
+        return;
+      }
+      setConfirmRevokeId(null);
+      setNoticeMsg(data.message || `Sesiones activas de ${user.username} cerradas al instante.`);
+      setRefreshTick((t) => t + 1);
+    } catch {
+      setErrorMsg('Error al revocar las sesiones activas.');
+    } finally {
+      setRevokingId(null);
+    }
+  };
+
   const handleRevokeInvite = async (inviteId: number) => {
     setErrorMsg('');
     try {
@@ -249,6 +283,12 @@ export function TeamTab({ token, onUnauthorized }: TeamTabProps) {
       {errorMsg && (
         <p role="alert" className="text-sm text-red-300 bg-[#0F0B1F] border border-red-400/25 rounded-md px-4 py-3">
           {errorMsg}
+        </p>
+      )}
+
+      {noticeMsg && (
+        <p role="status" className="text-sm text-[#7DD3FC] bg-[#0F0B1F] border border-[#38BDF8]/30 rounded-md px-4 py-3">
+          {noticeMsg}
         </p>
       )}
 
@@ -395,6 +435,7 @@ export function TeamTab({ token, onUnauthorized }: TeamTabProps) {
                   <th className="py-3 px-6 font-medium">Usuario</th>
                   <th className="py-3 px-4 font-medium">Rango</th>
                   <th className="py-3 px-4 font-medium">Estado</th>
+                  <th className="py-3 px-4 font-medium hidden lg:table-cell">Ubicación</th>
                   <th className="py-3 px-4 font-medium hidden md:table-cell">Último acceso</th>
                   <th className="py-3 px-6 font-medium text-right">Acciones</th>
                 </tr>
@@ -423,11 +464,51 @@ export function TeamTab({ token, onUnauthorized }: TeamTabProps) {
                         {user.active ? 'Activa' : 'Suspendida'}
                       </span>
                     </td>
+                    <td className="py-3.5 px-4 hidden lg:table-cell text-xs font-mono text-slate-400 whitespace-nowrap">
+                      {user.lastCountry || user.lastIp
+                        ? `${user.lastCountry || 'N/D'} · ${user.lastIp || '—'}`
+                        : '—'}
+                    </td>
                     <td className="py-3.5 px-4 hidden md:table-cell text-xs font-mono text-slate-400 tabular-nums whitespace-nowrap">
                       {user.lastLoginAt ? formatDateTime(user.lastLoginAt) : '—'}
                     </td>
                     <td className="py-3.5 px-6 text-right whitespace-nowrap">
                       <div className="inline-flex items-center gap-2">
+                        {confirmRevokeId === user.id ? (
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setConfirmRevokeId(null)}
+                              className="px-2 py-1.5 text-xs text-slate-400 hover:text-white cursor-pointer"
+                            >
+                              Cancelar
+                            </button>
+                            <button
+                              type="button"
+                              disabled={revokingId === user.id}
+                              onClick={() => handleRevokeSessions(user)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded bg-amber-500 text-slate-950 hover:bg-amber-400 disabled:opacity-60 cursor-pointer"
+                            >
+                              {revokingId === user.id ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                              ) : (
+                                <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
+                              )}
+                              Confirmar cierre
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmRevokeId(user.id)}
+                            title="Cerrar al instante todas las sesiones activas de esta cuenta"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded border border-amber-400/30 text-amber-200 hover:bg-amber-500/10 cursor-pointer"
+                          >
+                            <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span className="hidden xl:inline">Revocar sesiones</span>
+                            <span className="xl:hidden">Cerrar sesión</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => handleToggleUser(user)}

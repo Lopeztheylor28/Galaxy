@@ -9,7 +9,7 @@ import { createServer as createViteServer } from 'vite';
 type StatusFilter = 'all' | 'active' | 'history';
 type TypeFilter = 'all' | 'ban' | 'mute' | 'warning' | 'kick';
 type UserRole = 'owner' | 'senior' | 'staff';
-type AuditCategory = 'sanction' | 'edit' | 'unban' | 'team';
+type AuditCategory = 'sanction' | 'edit' | 'unban' | 'team' | 'security';
 
 interface AuditLogRow {
   id: number | string;
@@ -62,6 +62,9 @@ interface StaffUserRow {
   active: number;
   created_at: number;
   last_login_at: number | null;
+  session_version?: number;
+  last_ip?: string | null;
+  last_country?: string | null;
 }
 
 interface InviteRow {
@@ -84,6 +87,7 @@ interface AuthSessionPayload {
   role: UserRole;
   src: 'env' | 'setup' | 'db';
   uid?: number;
+  sv?: number;
 }
 
 interface AuthedRequest extends Request {
@@ -255,6 +259,84 @@ function getClientKey(req: Request): string {
   return req.socket.remoteAddress || 'unknown';
 }
 
+function getClientCountry(req: Request): string | null {
+  const raw = req.headers['cf-ipcountry'];
+  const code = typeof raw === 'string' ? raw.trim().toUpperCase() : '';
+  if (/^[A-Z]{2}$/.test(code) && code !== 'XX' && code !== 'T1') return code;
+  return null;
+}
+
+function maskIp(ip: string): string {
+  const clean = ip.trim();
+  if (!clean || clean === 'unknown') return 'desconocida';
+  if (clean.includes(':')) {
+    const parts = clean.split(':').filter(Boolean);
+    return `${parts.slice(0, 2).join(':')}:*:*`;
+  }
+  const parts = clean.split('.');
+  if (parts.length === 4) {
+    return `${parts[0]}.${parts[1]}.*.*`;
+  }
+  return clean.slice(0, 12);
+}
+
+function getIpPrefix(ip: string): string {
+  const clean = ip.trim();
+  if (clean.includes(':')) {
+    return clean.split(':').filter(Boolean).slice(0, 2).join(':');
+  }
+  const parts = clean.split('.');
+  if (parts.length === 4) {
+    return `${parts[0]}.${parts[1]}`;
+  }
+  return clean;
+}
+
+async function sendDiscordAlert(
+  title: string,
+  description: string,
+  fields: Array<{ name: string; value: string; inline?: boolean }>,
+  color = 0xa855f7
+): Promise<void> {
+  const webhookUrl = (process.env.DISCORD_WEBHOOK_URL || '').trim();
+  if (
+    !webhookUrl ||
+    (!webhookUrl.startsWith('https://discord.com/api/webhooks/') &&
+      !webhookUrl.startsWith('https://discordapp.com/api/webhooks/'))
+  ) {
+    return;
+  }
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 3500);
+  try {
+    await fetch(webhookUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        embeds: [
+          {
+            title: title.slice(0, 120),
+            description: description.slice(0, 500),
+            color,
+            fields: fields.slice(0, 6).map((f) => ({
+              name: f.name.slice(0, 64),
+              value: f.value.slice(0, 256) || '—',
+              inline: Boolean(f.inline),
+            })),
+            timestamp: new Date().toISOString(),
+            footer: { text: 'Galaxy Network · Seguridad del panel' },
+          },
+        ],
+      }),
+      signal: controller.signal,
+    });
+  } catch {
+    // Non-blocking alert
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 function checkRateLimit(key: string): { allowed: boolean; waitSeconds: number } {
   const now = Date.now();
   const entry = loginAttempts.get(key);
@@ -370,6 +452,26 @@ async function ensureStaffTables(db: mysql.Pool): Promise<void> {
     // Ignore if ALTER is unavailable
   }
 
+  // Backward-compatible migrations for session revocation & masked location tracking
+  try {
+    const [svRows] = await db.query(`SHOW COLUMNS FROM \`panel_users\` LIKE 'session_version'`);
+    if (Array.isArray(svRows) && svRows.length === 0) {
+      await db.query(
+        `ALTER TABLE \`panel_users\` ADD COLUMN \`session_version\` INT UNSIGNED NOT NULL DEFAULT 1`
+      );
+    }
+    const [ipRows] = await db.query(`SHOW COLUMNS FROM \`panel_users\` LIKE 'last_ip'`);
+    if (Array.isArray(ipRows) && ipRows.length === 0) {
+      await db.query(`ALTER TABLE \`panel_users\` ADD COLUMN \`last_ip\` VARCHAR(64) NULL`);
+    }
+    const [countryRows] = await db.query(`SHOW COLUMNS FROM \`panel_users\` LIKE 'last_country'`);
+    if (Array.isArray(countryRows) && countryRows.length === 0) {
+      await db.query(`ALTER TABLE \`panel_users\` ADD COLUMN \`last_country\` VARCHAR(8) NULL`);
+    }
+  } catch {
+    // Ignore if ALTER is unavailable
+  }
+
   await db.query(`
     CREATE TABLE IF NOT EXISTS \`panel_audit_logs\` (
       \`id\` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -468,14 +570,22 @@ async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction
       try {
         await ensureStaffTables(db);
         const [rows] = await db.query(
-          `SELECT id, active, role FROM \`panel_users\` WHERE id = ? LIMIT 1`,
+          `SELECT id, active, role, session_version FROM \`panel_users\` WHERE id = ? LIMIT 1`,
           [payload.uid]
         );
         const row = Array.isArray(rows)
-          ? (rows[0] as { id: number; active: number; role: string } | undefined)
+          ? (rows[0] as { id: number; active: number; role: string; session_version?: number } | undefined)
           : undefined;
         if (!row || Number(row.active) !== 1) {
           res.status(401).json({ error: 'Tu cuenta fue desactivada o eliminada.' });
+          return;
+        }
+        const currentSv = Number(row.session_version || 1);
+        const tokenSv = typeof payload.sv === 'number' ? payload.sv : 1;
+        if (tokenSv !== currentSv) {
+          res.status(401).json({
+            error: 'Tu sesión fue cerrada por seguridad. Inicia sesión nuevamente.',
+          });
           return;
         }
         payload.role = row.role === 'senior' ? 'senior' : 'staff';
@@ -810,6 +920,7 @@ async function startServer() {
           role: assignedRole,
           src: 'db',
           uid,
+          sv: 1,
         });
 
         res.status(201).json({
@@ -949,7 +1060,7 @@ async function startServer() {
       try {
         await ensureStaffTables(db);
         const [rows] = await db.query(
-          `SELECT id, username, password_salt, password_hash, role, active
+          `SELECT id, username, password_salt, password_hash, role, active, session_version, last_ip, last_country
            FROM \`panel_users\`
            WHERE LOWER(username) = LOWER(?) LIMIT 1`,
           [rawUser]
@@ -969,13 +1080,63 @@ async function startServer() {
             });
             return;
           }
-          await db.query(`UPDATE \`panel_users\` SET last_login_at = ? WHERE id = ?`, [
-            Date.now(),
-            staff.id,
-          ]);
+
+          const currentCountry = getClientCountry(req);
+          const maskedCurrentIp = maskIp(clientKey);
+          const prevCountry = staff.last_country || null;
+          const prevIp = staff.last_ip || null;
+          const changedCountry =
+            Boolean(prevCountry && currentCountry && prevCountry !== currentCountry);
+          const changedNetwork = Boolean(
+            prevIp && maskedCurrentIp !== 'desconocida' && getIpPrefix(prevIp) !== getIpPrefix(maskedCurrentIp)
+          );
+
+          await db.query(
+            `UPDATE \`panel_users\` SET last_login_at = ?, last_ip = ?, last_country = ? WHERE id = ?`,
+            [Date.now(), maskedCurrentIp, currentCountry, staff.id]
+          );
+
+          if (changedCountry || changedNetwork) {
+            const resolvedRoleForLog: 'senior' | 'staff' =
+              staff.role === 'senior' ? 'senior' : 'staff';
+            const prevLoc = `${prevCountry || 'N/D'} (${prevIp || 'N/D'})`;
+            const nextLoc = `${currentCountry || 'N/D'} (${maskedCurrentIp})`;
+            try {
+              await logAuditEvent(db, {
+                actorUsername: staff.username,
+                actorRole: resolvedRoleForLog,
+                action: 'security.new_location',
+                category: 'security',
+                targetName: staff.username,
+                targetId: staff.id,
+                summary: `Inicio de sesión desde ubicación distinta: ${prevLoc} → ${nextLoc}`,
+                details: {
+                  ubicacionAnterior: prevLoc,
+                  ubicacionNueva: nextLoc,
+                  paisAnterior: prevCountry,
+                  paisNuevo: currentCountry,
+                },
+              });
+            } catch {
+              // Ignore audit write error on login
+            }
+            await sendDiscordAlert(
+              '⚠️ Alerta de acceso desde nueva ubicación',
+              `La cuenta de staff **${staff.username}** inició sesión desde un país o red diferente al habitual.`,
+              [
+                { name: 'Usuario', value: staff.username, inline: true },
+                { name: 'Rango', value: resolvedRoleForLog === 'senior' ? 'Encargado' : 'Staff', inline: true },
+                { name: 'Ubicación anterior', value: prevLoc, inline: false },
+                { name: 'Nueva ubicación', value: nextLoc, inline: false },
+              ],
+              0xf59e0b
+            );
+          }
+
           clearAttempts(clientKey);
           const resolvedRole: 'senior' | 'staff' =
             staff.role === 'senior' ? 'senior' : 'staff';
+          const sessionVersion = Number(staff.session_version || 1);
           const exp = Date.now() + TOKEN_TTL_MS;
           const token = signSessionToken({
             sub: staff.username,
@@ -984,6 +1145,7 @@ async function startServer() {
             role: resolvedRole,
             src: 'db',
             uid: staff.id,
+            sv: sessionVersion,
           });
           res.json({
             token,
@@ -1103,7 +1265,7 @@ async function startServer() {
     try {
       await ensureStaffTables(db);
       const [userRows] = await db.query(
-        `SELECT id, username, role, active, created_at, last_login_at
+        `SELECT id, username, role, active, created_at, last_login_at, session_version, last_ip, last_country
          FROM \`panel_users\`
          ORDER BY created_at DESC`
       );
@@ -1124,6 +1286,9 @@ async function startServer() {
             active: Number(row.active) === 1,
             createdAt: Number(row.created_at),
             lastLoginAt: row.last_login_at ? Number(row.last_login_at) : null,
+            sessionVersion: Number(row.session_version || 1),
+            lastIp: row.last_ip || null,
+            lastCountry: row.last_country || null,
           };
         }),
         invites: (Array.isArray(inviteRows) ? inviteRows : []).map((inv) => {
@@ -1368,6 +1533,60 @@ async function startServer() {
       res.json({ ok: true });
     } catch {
       res.status(500).json({ error: 'No se pudo eliminar el usuario.' });
+    }
+  });
+
+  // Owner-only: Panic button to revoke all active sessions of a staff member
+  app.post('/api/team/users/:id/revoke-sessions', requireAuth, requireOwner, async (req: AuthedRequest, res) => {
+    const db = getPool();
+    const id = Number(req.params.id);
+    if (!db || !Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'Usuario no válido.' });
+      return;
+    }
+
+    try {
+      await ensureStaffTables(db);
+      const [uRows] = await db.query(
+        `SELECT username, role FROM \`panel_users\` WHERE id = ? LIMIT 1`,
+        [id]
+      );
+      const targetUser = Array.isArray(uRows)
+        ? (uRows[0] as { username: string; role: string } | undefined)
+        : undefined;
+      if (!targetUser) {
+        res.status(404).json({ error: 'Usuario no encontrado.' });
+        return;
+      }
+
+      await db.query(
+        `UPDATE \`panel_users\` SET session_version = session_version + 1 WHERE id = ?`,
+        [id]
+      );
+      await logAuditEvent(db, {
+        actorUsername: req.admin?.sub || 'owner',
+        actorRole: req.admin?.role || 'owner',
+        action: 'security.revoke_sessions',
+        category: 'security',
+        targetName: targetUser.username,
+        targetId: id,
+        summary: `Cerró todas las sesiones activas de ${targetUser.username} (botón de pánico)`,
+        details: {
+          rango: targetUser.role === 'senior' ? 'Encargado' : 'Staff',
+        },
+      });
+      await sendDiscordAlert(
+        '🔒 Sesiones revocadas manualmente',
+        `**${req.admin?.sub || 'owner'}** cerró todas las sesiones activas de **${targetUser.username}**.`,
+        [
+          { name: 'Ejecutado por', value: req.admin?.sub || 'owner', inline: true },
+          { name: 'Cuenta afectada', value: targetUser.username, inline: true },
+        ],
+        0xef4444
+      );
+      res.json({ ok: true, message: `Sesiones de ${targetUser.username} cerradas al instante.` });
+    } catch {
+      res.status(500).json({ error: 'No se pudieron revocar las sesiones.' });
     }
   });
 
@@ -1958,6 +2177,253 @@ async function startServer() {
     }
   });
 
+  // Moderator-only: Staff ranking & moderation activity metrics
+  app.get('/api/metrics', requireAuth, requireModerator, async (req, res) => {
+    const rawRange = typeof req.query.range === 'string' ? req.query.range : '30d';
+    const range: '7d' | '30d' | 'all' =
+      rawRange === '7d' || rawRange === 'all' ? rawRange : '30d';
+    const db = getPool();
+    if (!db) {
+      res.json({
+        configured: false,
+        connected: false,
+        range,
+        summary: { total: 0, bans: 0, mutes: 0, warnings: 0, kicks: 0, activeOperators: 0 },
+        ranking: [],
+        daily: [],
+        hourly: Array.from({ length: 24 }, (_, hour) => ({ hour, count: 0 })),
+        topReasons: [],
+      });
+      return;
+    }
+
+    const { activeTable, historyTable } = getTableNames();
+    const nowMs = Date.now();
+    const cutoffMs =
+      range === '7d'
+        ? nowMs - 7 * 24 * 3600 * 1000
+        : range === '30d'
+          ? nowMs - 30 * 24 * 3600 * 1000
+          : 0;
+
+    const unionSql = `
+      SELECT p.operator, p.punishmentType, p.reason, p.start
+      FROM \`${activeTable}\` p
+      UNION ALL
+      SELECT h.operator, h.punishmentType, h.reason, h.start
+      FROM \`${historyTable}\` h
+      WHERE NOT EXISTS (
+        SELECT 1 FROM \`${activeTable}\` p
+        WHERE p.name = h.name
+          AND p.punishmentType = h.punishmentType
+          AND p.start = h.start
+      )
+    `;
+
+    try {
+      const [rowsResult] = await db.query(
+        cutoffMs > 0
+          ? `SELECT operator, punishmentType, reason, start FROM (${unionSql}) AS ab WHERE start >= ? LIMIT 10000`
+          : `SELECT operator, punishmentType, reason, start FROM (${unionSql}) AS ab LIMIT 10000`,
+        cutoffMs > 0 ? [cutoffMs] : []
+      );
+      const rows = Array.isArray(rowsResult)
+        ? (rowsResult as Array<{ operator: string; punishmentType: string; reason: string; start: number | string }>)
+        : [];
+
+      let bans = 0;
+      let mutes = 0;
+      let warnings = 0;
+      let kicks = 0;
+      const opMap = new Map<
+        string,
+        { operator: string; total: number; bans: number; mutes: number; warnings: number; kicks: number }
+      >();
+      const dayMap = new Map<string, number>();
+      const hourlyCounts = Array.from({ length: 24 }, () => 0);
+      const reasonMap = new Map<string, number>();
+
+      for (const r of rows) {
+        const op = String(r.operator || 'Consola').trim() || 'Consola';
+        const type = String(r.punishmentType || 'BAN').toUpperCase();
+        const isMute = type.includes('MUTE');
+        const isWarn = type.includes('WARN');
+        const isKick = type === 'KICK';
+
+        if (isMute) mutes += 1;
+        else if (isWarn) warnings += 1;
+        else if (isKick) kicks += 1;
+        else bans += 1;
+
+        const current = opMap.get(op) || {
+          operator: op,
+          total: 0,
+          bans: 0,
+          mutes: 0,
+          warnings: 0,
+          kicks: 0,
+        };
+        current.total += 1;
+        if (isMute) current.mutes += 1;
+        else if (isWarn) current.warnings += 1;
+        else if (isKick) current.kicks += 1;
+        else current.bans += 1;
+        opMap.set(op, current);
+
+        const startMs = safeTimestamp(r.start);
+        if (startMs > 0) {
+          const dt = new Date(startMs);
+          const dayKey = dt.toISOString().slice(0, 10);
+          dayMap.set(dayKey, (dayMap.get(dayKey) || 0) + 1);
+          hourlyCounts[dt.getUTCHours()] += 1;
+        }
+
+        const rawReason = String(r.reason || '').trim();
+        if (rawReason && rawReason.toLowerCase() !== 'none') {
+          const normalized = rawReason.slice(0, 60);
+          reasonMap.set(normalized, (reasonMap.get(normalized) || 0) + 1);
+        }
+      }
+
+      const daysCount = range === '7d' ? 7 : 14;
+      const daily: Array<{ date: string; label: string; count: number }> = [];
+      const nowDate = new Date();
+      for (let i = daysCount - 1; i >= 0; i -= 1) {
+        const d = new Date(
+          Date.UTC(nowDate.getUTCFullYear(), nowDate.getUTCMonth(), nowDate.getUTCDate() - i)
+        );
+        const key = d.toISOString().slice(0, 10);
+        daily.push({
+          date: key,
+          label: d.toLocaleDateString('es-ES', { day: '2-digit', month: 'short', timeZone: 'UTC' }),
+          count: dayMap.get(key) || 0,
+        });
+      }
+
+      res.json({
+        configured: true,
+        connected: true,
+        range,
+        summary: {
+          total: rows.length,
+          bans,
+          mutes,
+          warnings,
+          kicks,
+          activeOperators: opMap.size,
+        },
+        ranking: Array.from(opMap.values()).sort((a, b) => b.total - a.total).slice(0, 12),
+        daily,
+        hourly: hourlyCounts.map((count, hour) => ({ hour, count })),
+        topReasons: Array.from(reasonMap.entries())
+          .map(([reason, count]) => ({ reason, count }))
+          .sort((a, b) => b.count - a.count)
+          .slice(0, 6),
+      });
+    } catch {
+      res.status(503).json({
+        configured: true,
+        connected: false,
+        message: 'No se pudieron calcular las métricas en MySQL.',
+        range,
+        summary: { total: 0, bans: 0, mutes: 0, warnings: 0, kicks: 0, activeOperators: 0 },
+        ranking: [],
+        daily: [],
+        hourly: Array.from({ length: 24 }, (_, hour) => ({ hour, count: 0 })),
+        topReasons: [],
+      });
+    }
+  });
+
+  // Authenticated: Player full history dossier & privacy-safe UUID-based alts detection
+  app.get('/api/players/:name', requireAuth, async (req, res) => {
+    const playerName = String(req.params.name || '').trim();
+    if (!/^[a-zA-Z0-9_]{3,16}$/.test(playerName)) {
+      res.status(400).json({ error: 'Nombre de jugador no válido.' });
+      return;
+    }
+    const db = getPool();
+    if (!db) {
+      res.status(503).json({ error: 'La base de datos MySQL no está configurada.' });
+      return;
+    }
+    const { activeTable, historyTable } = getTableNames();
+    const unionSql = `
+      SELECT p.id, p.name, p.uuid, p.reason, p.operator, p.punishmentType, p.start, p.end, 'active' AS source
+      FROM \`${activeTable}\` p
+      UNION ALL
+      SELECT h.id, h.name, h.uuid, h.reason, h.operator, h.punishmentType, h.start, h.end, 'history' AS source
+      FROM \`${historyTable}\` h
+      WHERE NOT EXISTS (
+        SELECT 1 FROM \`${activeTable}\` p
+        WHERE p.name = h.name
+          AND p.punishmentType = h.punishmentType
+          AND p.start = h.start
+      )
+    `;
+    try {
+      const [rowsResult] = await db.query(
+        `SELECT id, name, uuid, reason, operator, punishmentType, start, end, source
+         FROM (${unionSql}) AS ab
+         WHERE LOWER(name) = LOWER(?)
+         ORDER BY start DESC
+         LIMIT 200`,
+        [playerName]
+      );
+      const rawRows = Array.isArray(rowsResult)
+        ? (rowsResult as Array<PunishmentRow & { uuid?: string | null }>)
+        : [];
+      const items = rawRows.map(sanitizeRow);
+
+      let uuid: string | null = null;
+      for (const r of rawRows) {
+        if (r.uuid && String(r.uuid).trim() && String(r.uuid).trim().toLowerCase() !== 'none') {
+          uuid = String(r.uuid).trim();
+          break;
+        }
+      }
+
+      let alts: Array<{ name: string; count: number }> = [];
+      if (uuid && !uuid.includes('.') && !uuid.includes(':')) {
+        const [altRows] = await db.query(
+          `SELECT name, COUNT(*) AS cnt
+           FROM (${unionSql}) AS ab
+           WHERE uuid = ? AND LOWER(name) <> LOWER(?)
+           GROUP BY name
+           ORDER BY cnt DESC
+           LIMIT 10`,
+          [uuid, playerName]
+        );
+        if (Array.isArray(altRows)) {
+          alts = (altRows as Array<{ name: string; cnt: number }>)
+            .map((a) => ({ name: String(a.name || '').trim(), count: Number(a.cnt || 0) }))
+            .filter((a) => a.name && !/^\d{1,3}(\.\d{1,3}){3}$/.test(a.name));
+        }
+      }
+
+      const counts = { total: 0, active: 0, bans: 0, mutes: 0, warnings: 0, kicks: 0 };
+      for (const item of items) {
+        counts.total += 1;
+        if (item.active) counts.active += 1;
+        const upper = item.punishmentType.toUpperCase();
+        if (upper.includes('MUTE')) counts.mutes += 1;
+        else if (upper.includes('WARN')) counts.warnings += 1;
+        else if (upper === 'KICK') counts.kicks += 1;
+        else counts.bans += 1;
+      }
+
+      res.json({
+        name: items[0]?.name || playerName,
+        uuid,
+        counts,
+        history: items,
+        alts,
+      });
+    } catch {
+      res.status(503).json({ error: 'No se pudo cargar la ficha del jugador.' });
+    }
+  });
+
   // Owner-only: Read-only Audit Log query
   app.get('/api/audit-logs', requireAuth, requireOwner, async (req, res) => {
     const db = getPool();
@@ -1970,7 +2436,7 @@ async function startServer() {
         total: 0,
         page: 1,
         limit: 20,
-        counts: { total: 0, sanctions: 0, edits: 0, unbans: 0, team: 0 },
+        counts: { total: 0, sanctions: 0, edits: 0, unbans: 0, team: 0, security: 0 },
       });
       return;
     }
@@ -1988,7 +2454,13 @@ async function startServer() {
     const clauses: string[] = [];
     const params: Array<string | number> = [];
 
-    if (rawCategory === 'sanction' || rawCategory === 'edit' || rawCategory === 'unban' || rawCategory === 'team') {
+    if (
+      rawCategory === 'sanction' ||
+      rawCategory === 'edit' ||
+      rawCategory === 'unban' ||
+      rawCategory === 'team' ||
+      rawCategory === 'security'
+    ) {
       clauses.push('category = ?');
       params.push(rawCategory);
     }
@@ -2029,7 +2501,8 @@ async function startServer() {
            SUM(CASE WHEN category = 'sanction' THEN 1 ELSE 0 END) AS sanctions,
            SUM(CASE WHEN category = 'edit' THEN 1 ELSE 0 END) AS edits,
            SUM(CASE WHEN category = 'unban' THEN 1 ELSE 0 END) AS unbans,
-           SUM(CASE WHEN category = 'team' THEN 1 ELSE 0 END) AS team
+           SUM(CASE WHEN category = 'team' THEN 1 ELSE 0 END) AS team,
+           SUM(CASE WHEN category = 'security' THEN 1 ELSE 0 END) AS security
          FROM \`panel_audit_logs\``
       );
 
@@ -2082,6 +2555,7 @@ async function startServer() {
           edits: Number(statsRow?.edits || 0),
           unbans: Number(statsRow?.unbans || 0),
           team: Number(statsRow?.team || 0),
+          security: Number(statsRow?.security || 0),
         },
       });
     } catch {
@@ -2093,7 +2567,7 @@ async function startServer() {
         total: 0,
         page: 1,
         limit: 20,
-        counts: { total: 0, sanctions: 0, edits: 0, unbans: 0, team: 0 },
+        counts: { total: 0, sanctions: 0, edits: 0, unbans: 0, team: 0, security: 0 },
       });
     }
   });

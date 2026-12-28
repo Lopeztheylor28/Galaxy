@@ -33,10 +33,12 @@ import {
 } from '../utils/punishments';
 import type { AuthSession } from './LoginScreen';
 import { AuditLogTab } from './AuditLogTab';
+import { MetricsTab } from './MetricsTab';
+import { PlayerProfileModal } from './PlayerProfileModal';
 import { CreatePunishmentModal, PunishmentDetailModal } from './PunishmentModals';
 import { TeamTab } from './TeamTab';
 
-type PanelTab = 'sanciones' | 'auditoria' | 'equipo' | 'conexion' | 'cuenta';
+type PanelTab = 'sanciones' | 'metricas' | 'auditoria' | 'equipo' | 'conexion' | 'cuenta';
 
 interface SanctionsPanelProps {
   session: AuthSession;
@@ -130,6 +132,7 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
   const [importedFileName, setImportedFileName] = useState('');
   const [importError, setImportError] = useState('');
   const [selectedRecord, setSelectedRecord] = useState<PunishmentRecord | null>(null);
+  const [profilePlayer, setProfilePlayer] = useState<string | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
   const [copiedSnippet, setCopiedSnippet] = useState(false);
 
@@ -147,15 +150,22 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
   const navTabs: Array<{ id: PanelTab; label: string }> = isOwner
     ? [
         { id: 'sanciones', label: 'Sanciones' },
+        { id: 'metricas', label: 'Métricas' },
         { id: 'auditoria', label: 'Auditoría' },
         { id: 'equipo', label: 'Equipo' },
         { id: 'conexion', label: 'AdvancedBan' },
         { id: 'cuenta', label: 'Cuenta' },
       ]
-    : [
-        { id: 'sanciones', label: 'Sanciones' },
-        { id: 'cuenta', label: 'Cuenta' },
-      ];
+    : canModerate
+      ? [
+          { id: 'sanciones', label: 'Sanciones' },
+          { id: 'metricas', label: 'Métricas' },
+          { id: 'cuenta', label: 'Cuenta' },
+        ]
+      : [
+          { id: 'sanciones', label: 'Sanciones' },
+          { id: 'cuenta', label: 'Cuenta' },
+        ];
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -684,7 +694,21 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
                                 >
                                   {row.name.slice(0, 1).toUpperCase()}
                                 </span>
-                                <span className="truncate max-w-[160px]">{row.name}</span>
+                                {!isImportMode && /^[a-zA-Z0-9_]{3,16}$/.test(row.name) ? (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setProfilePlayer(row.name);
+                                    }}
+                                    title={`Ver ficha completa de ${row.name}`}
+                                    className="truncate max-w-[160px] text-left hover:text-[#7DD3FC] hover:underline underline-offset-2 transition-colors cursor-pointer"
+                                  >
+                                    {row.name}
+                                  </button>
+                                ) : (
+                                  <span className="truncate max-w-[160px]">{row.name}</span>
+                                )}
                               </div>
                             </td>
                             <td className="py-3.5 px-4 whitespace-nowrap text-slate-200">
@@ -748,6 +772,10 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
               )}
             </div>
           </>
+        )}
+
+        {activeTab === 'metricas' && canModerate && (
+          <MetricsTab token={session.token} onUnauthorized={onUnauthorized} />
         )}
 
         {activeTab === 'auditoria' && isOwner && (
@@ -973,7 +1001,19 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
           if (updated) setSelectedRecord(updated);
           setRefreshTick((t) => t + 1);
         }}
+        onViewPlayer={(name) => {
+          setSelectedRecord(null);
+          setProfilePlayer(name);
+        }}
         onClose={() => setSelectedRecord(null)}
+      />
+
+      <PlayerProfileModal
+        playerName={profilePlayer}
+        token={session.token}
+        onUnauthorized={onUnauthorized}
+        onSelectPlayer={(name) => setProfilePlayer(name)}
+        onClose={() => setProfilePlayer(null)}
       />
     </div>
   );

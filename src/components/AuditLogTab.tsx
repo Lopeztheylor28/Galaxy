@@ -4,6 +4,7 @@ import {
   ChevronRight,
   Download,
   History,
+  KeyRound,
   Pencil,
   RefreshCw,
   Search,
@@ -45,6 +46,7 @@ const EMPTY_COUNTS: AuditLogCounts = {
   edits: 0,
   unbans: 0,
   team: 0,
+  security: 0,
 };
 
 function CategoryIcon({ category }: { category: AuditLogRecord['category'] }) {
@@ -56,6 +58,9 @@ function CategoryIcon({ category }: { category: AuditLogRecord['category'] }) {
   }
   if (category === 'unban') {
     return <Undo2 className="w-3.5 h-3.5 text-[#7DD3FC] shrink-0" aria-hidden="true" />;
+  }
+  if (category === 'security') {
+    return <KeyRound className="w-3.5 h-3.5 text-amber-400 shrink-0" aria-hidden="true" />;
   }
   return <Users className="w-3.5 h-3.5 text-slate-300 shrink-0" aria-hidden="true" />;
 }
@@ -98,6 +103,14 @@ function formatDetailKey(key: string): string {
       return 'Usos máximos';
     case 'invitacionId':
       return 'ID de invitación';
+    case 'ubicacionAnterior':
+      return 'Ubicación anterior';
+    case 'ubicacionNueva':
+      return 'Ubicación nueva';
+    case 'paisAnterior':
+      return 'País anterior';
+    case 'paisNuevo':
+      return 'País nuevo';
     default:
       return key;
   }
@@ -195,13 +208,14 @@ export function AuditLogTab({ token, onUnauthorized }: AuditLogTabProps) {
         </p>
       </div>
 
-      <div className="grid grid-cols-2 sm:grid-cols-5 border-y border-violet-200/[0.1] divide-y sm:divide-y-0 sm:divide-x divide-violet-200/[0.1]">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 border-y border-violet-200/[0.1] divide-y sm:divide-y-0 sm:divide-x divide-violet-200/[0.1]">
         {[
           { label: 'Total eventos', value: counts.total },
           { label: 'Sanciones', value: counts.sanctions },
           { label: 'Desbloqueos', value: counts.unbans },
           { label: 'Ediciones', value: counts.edits },
           { label: 'Equipo', value: counts.team },
+          { label: 'Seguridad', value: counts.security },
         ].map((metric) => (
           <div key={metric.label} className="py-4 px-3 sm:px-5 first:sm:pl-0 last:sm:pr-0">
             <p className="text-xs text-slate-400 mb-1">{metric.label}</p>
@@ -241,6 +255,7 @@ export function AuditLogTab({ token, onUnauthorized }: AuditLogTabProps) {
                 { id: 'unban', label: 'Desbloqueos' },
                 { id: 'edit', label: 'Ediciones' },
                 { id: 'team', label: 'Equipo' },
+                { id: 'security', label: 'Seguridad' },
               ] as const
             ).map((tab) => (
               <button

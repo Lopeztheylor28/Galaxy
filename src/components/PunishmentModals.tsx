@@ -8,6 +8,7 @@ import {
   MicOff,
   Pencil,
   Trash2,
+  User,
   X,
 } from 'lucide-react';
 import {
@@ -314,6 +315,7 @@ interface PunishmentDetailModalProps {
   isImportMode: boolean;
   onUnauthorized: (notice: string) => void;
   onChanged: (updated?: PunishmentRecord) => void;
+  onViewPlayer?: (playerName: string) => void;
   onClose: () => void;
 }
 
@@ -324,6 +326,7 @@ export function PunishmentDetailModal({
   isImportMode,
   onUnauthorized,
   onChanged,
+  onViewPlayer,
   onClose,
 }: PunishmentDetailModalProps) {
   const [editing, setEditing] = useState(false);
@@ -468,6 +471,16 @@ export function PunishmentDetailModal({
             <h2 id="detail-modal-title" className="font-display text-2xl font-bold text-white">
               {record.name}
             </h2>
+            {onViewPlayer && /^[a-zA-Z0-9_]{3,16}$/.test(record.name) && !isImportMode && (
+              <button
+                type="button"
+                onClick={() => onViewPlayer(record.name)}
+                className="mt-1.5 inline-flex items-center gap-1.5 text-xs font-medium text-[#7DD3FC] hover:text-[#D8B4FE] transition-colors cursor-pointer"
+              >
+                <User className="w-3.5 h-3.5" aria-hidden="true" />
+                Ver ficha completa e historial
+              </button>
+            )}
           </div>
           <button
             type="button"

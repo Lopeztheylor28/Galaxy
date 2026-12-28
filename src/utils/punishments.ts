@@ -249,7 +249,7 @@ export function exportPunishmentsCsv(records: PunishmentRecord[]): void {
   URL.revokeObjectURL(url);
 }
 
-export type AuditCategoryFilter = 'all' | 'sanction' | 'edit' | 'unban' | 'team';
+export type AuditCategoryFilter = 'all' | 'sanction' | 'edit' | 'unban' | 'team' | 'security';
 export type AuditRoleFilter = 'all' | 'owner' | 'senior';
 
 export interface AuditLogRecord {
@@ -258,7 +258,7 @@ export interface AuditLogRecord {
   actorUsername: string;
   actorRole: 'owner' | 'senior' | 'staff';
   action: string;
-  category: 'sanction' | 'edit' | 'unban' | 'team';
+  category: 'sanction' | 'edit' | 'unban' | 'team' | 'security';
   targetName: string;
   targetId: string | null;
   summary: string;
@@ -271,6 +271,7 @@ export interface AuditLogCounts {
   edits: number;
   unbans: number;
   team: number;
+  security: number;
 }
 
 export function formatAuditAction(action: string): string {
@@ -295,6 +296,10 @@ export function formatAuditAction(action: string): string {
       return 'Cuenta eliminada';
     case 'auth.register':
       return 'Registro de cuenta';
+    case 'security.new_location':
+      return 'Acceso desde nueva ubicación';
+    case 'security.revoke_sessions':
+      return 'Sesiones revocadas';
     default:
       return action;
   }
@@ -304,6 +309,42 @@ export function formatRoleLabel(role: 'owner' | 'senior' | 'staff'): string {
   if (role === 'owner') return 'Dueño';
   if (role === 'senior') return 'Encargado';
   return 'Staff';
+}
+
+export interface MetricsRankingItem {
+  operator: string;
+  total: number;
+  bans: number;
+  mutes: number;
+  warnings: number;
+  kicks: number;
+}
+
+export interface MetricsResponse {
+  configured: boolean;
+  connected: boolean;
+  message?: string;
+  range: '7d' | '30d' | 'all';
+  summary: {
+    total: number;
+    bans: number;
+    mutes: number;
+    warnings: number;
+    kicks: number;
+    activeOperators: number;
+  };
+  ranking: MetricsRankingItem[];
+  daily: Array<{ date: string; label: string; count: number }>;
+  hourly: Array<{ hour: number; count: number }>;
+  topReasons: Array<{ reason: string; count: number }>;
+}
+
+export interface PlayerDossierResponse {
+  name: string;
+  uuid: string | null;
+  counts: PunishmentCounts;
+  history: PunishmentRecord[];
+  alts: Array<{ name: string; count: number }>;
 }
 
 export function exportAuditLogsCsv(records: AuditLogRecord[]): void {
