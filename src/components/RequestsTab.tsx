@@ -21,6 +21,7 @@ import {
   formatRoleLabel,
   getRoleBadgeClass,
   getRoleDotClass,
+  isModRestrictedBan,
   type PanelRole,
   type SanctionRequestItem,
 } from '../utils/punishments';
@@ -63,7 +64,8 @@ export function RequestsTab({
   onPunishmentChanged,
   refreshSignal,
 }: RequestsTabProps) {
-  const canReview = currentRole === 'owner' || currentRole === 'senior';
+  const canReview =
+    currentRole === 'owner' || currentRole === 'senior' || currentRole === 'mod';
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'approved' | 'rejected'>(
     canReview ? 'pending' : 'all'
   );
@@ -418,69 +420,83 @@ export function RequestsTab({
                   </div>
                 )}
 
-                {canReview && isPending && (
-                  <div className="pt-3 border-t border-violet-200/[0.08]">
-                    {activeReviewId === req.id ? (
-                      <div className="space-y-3">
-                        <input
-                          type="text"
-                          value={reviewNote}
-                          onChange={(e) => setReviewNote(e.target.value)}
-                          maxLength={220}
-                          placeholder="Nota opcional para el staff (ej. Faltan pruebas en video / Confirmado)"
-                          className="w-full px-3.5 py-2 text-sm bg-[#070612] border border-violet-200/[0.14] rounded-md text-white placeholder:text-slate-500 focus:border-[#A855F7]"
-                        />
+                {canReview && isPending && (() => {
+                  const restrictedForMod =
+                    currentRole === 'mod' && isModRestrictedBan(req.kind, req.durationMs);
+                  return (
+                    <div className="pt-3 border-t border-violet-200/[0.08]">
+                      {restrictedForMod && (
+                        <p className="mb-3 text-xs text-amber-200 bg-amber-500/10 border border-amber-400/25 rounded-md px-3 py-2">
+                          Baneo permanente o mayor a 30 días: solo un Encargado o el Dueño puede aprobar esta solicitud.
+                        </p>
+                      )}
+                      {activeReviewId === req.id ? (
+                        <div className="space-y-3">
+                          <input
+                            type="text"
+                            value={reviewNote}
+                            onChange={(e) => setReviewNote(e.target.value)}
+                            maxLength={220}
+                            placeholder="Nota opcional para el staff (ej. Faltan pruebas en video / Confirmado)"
+                            className="w-full px-3.5 py-2 text-sm bg-[#070612] border border-violet-200/[0.14] rounded-md text-white placeholder:text-slate-500 focus:border-[#A855F7]"
+                          />
+                          <div className="flex flex-wrap items-center justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActiveReviewId(null);
+                                setReviewNote('');
+                              }}
+                              className="px-3 py-2 text-xs text-slate-400 hover:text-white cursor-pointer"
+                            >
+                              Cancelar
+                            </button>
+                            <button
+                              type="button"
+                              disabled={reviewBusy}
+                              onClick={() => void handleReview(req.id, 'reject')}
+                              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-md border border-red-400/40 text-red-200 hover:bg-red-500/15 disabled:opacity-60 cursor-pointer"
+                            >
+                              <XCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                              Rechazar
+                            </button>
+                            <button
+                              type="button"
+                              disabled={reviewBusy || restrictedForMod}
+                              onClick={() => void handleReview(req.id, 'approve')}
+                              title={
+                                restrictedForMod
+                                  ? 'Requiere Encargado o Dueño para aprobar baneos permanentes o >30d'
+                                  : undefined
+                              }
+                              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-md bg-emerald-500 text-slate-950 hover:bg-emerald-400 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+                            >
+                              {reviewBusy ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                              ) : (
+                                <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                              )}
+                              Aprobar y aplicar
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
                         <div className="flex flex-wrap items-center justify-end gap-2">
                           <button
                             type="button"
                             onClick={() => {
-                              setActiveReviewId(null);
+                              setActiveReviewId(req.id);
                               setReviewNote('');
                             }}
-                            className="px-3 py-2 text-xs text-slate-400 hover:text-white cursor-pointer"
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-md bg-gradient-to-r from-[#9333EA] to-[#0284C7] text-white hover:from-[#A855F7] hover:to-[#0EA5E9] cursor-pointer"
                           >
-                            Cancelar
-                          </button>
-                          <button
-                            type="button"
-                            disabled={reviewBusy}
-                            onClick={() => void handleReview(req.id, 'reject')}
-                            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-md border border-red-400/40 text-red-200 hover:bg-red-500/15 disabled:opacity-60 cursor-pointer"
-                          >
-                            <XCircle className="w-3.5 h-3.5" aria-hidden="true" />
-                            Rechazar
-                          </button>
-                          <button
-                            type="button"
-                            disabled={reviewBusy}
-                            onClick={() => void handleReview(req.id, 'approve')}
-                            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-md bg-emerald-500 text-slate-950 hover:bg-emerald-400 disabled:opacity-60 cursor-pointer"
-                          >
-                            {reviewBusy ? (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                            ) : (
-                              <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                            )}
-                            Aprobar y aplicar
+                            {restrictedForMod ? 'Responder / Rechazar' : 'Revisar solicitud'}
                           </button>
                         </div>
-                      </div>
-                    ) : (
-                      <div className="flex flex-wrap items-center justify-end gap-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setActiveReviewId(req.id);
-                            setReviewNote('');
-                          }}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-md bg-gradient-to-r from-[#9333EA] to-[#0284C7] text-white hover:from-[#A855F7] hover:to-[#0EA5E9] cursor-pointer"
-                        >
-                          Revisar solicitud
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                )}
+                      )}
+                    </div>
+                  );
+                })()}
               </article>
             );
           })}

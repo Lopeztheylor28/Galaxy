@@ -17,6 +17,7 @@ import {
   formatPunishmentType,
   formatRemaining,
   getTypeCategory,
+  MAX_MOD_BAN_MS,
   type PunishmentRecord,
 } from '../utils/punishments';
 
@@ -47,6 +48,7 @@ interface CreatePunishmentModalProps {
   token: string;
   operatorName: string;
   mode?: 'direct' | 'request';
+  canPermanentBan?: boolean;
   onUnauthorized: (notice: string) => void;
   onCreated: () => void;
   onClose: () => void;
@@ -57,6 +59,7 @@ export function CreatePunishmentModal({
   token,
   operatorName,
   mode = 'direct',
+  canPermanentBan = true,
   onUnauthorized,
   onCreated,
   onClose,
@@ -64,13 +67,34 @@ export function CreatePunishmentModal({
   const isRequestMode = mode === 'request';
   const [name, setName] = useState('');
   const [kind, setKind] = useState<'ban' | 'mute' | 'warning' | 'kick'>('ban');
-  const [durationPreset, setDurationPreset] = useState('permanent');
+  const [durationPreset, setDurationPreset] = useState(
+    !isRequestMode && !canPermanentBan ? String(24 * 3600 * 1000) : 'permanent'
+  );
   const [customAmount, setCustomAmount] = useState('2');
   const [customUnit, setCustomUnit] = useState<'hours' | 'days'>('days');
   const [reason, setReason] = useState('');
   const [evidence, setEvidence] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+
+  const banDurationRestricted = !isRequestMode && !canPermanentBan && kind === 'ban';
+  const availablePresets = banDurationRestricted
+    ? DURATION_PRESETS.filter(
+        (opt) =>
+          opt.value === 'custom' ||
+          (opt.value !== 'permanent' && Number(opt.value) <= MAX_MOD_BAN_MS)
+      )
+    : DURATION_PRESETS;
+
+  useEffect(() => {
+    if (
+      banDurationRestricted &&
+      (durationPreset === 'permanent' ||
+        (durationPreset !== 'custom' && Number(durationPreset) > MAX_MOD_BAN_MS))
+    ) {
+      setDurationPreset(String(24 * 3600 * 1000));
+    }
+  }, [banDurationRestricted, durationPreset]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -107,6 +131,15 @@ export function CreatePunishmentModal({
             : Math.round(qty * 24 * 3600 * 1000);
       } else if (durationPreset !== 'permanent') {
         durationMs = Number(durationPreset);
+      }
+      if (
+        banDurationRestricted &&
+        (durationMs === 'permanent' || durationMs === -1 || durationMs > MAX_MOD_BAN_MS)
+      ) {
+        setErrorMsg(
+          'Como Moderador puedes aplicar baneos temporales de hasta 30 días. Los permanentes requieren Encargado o Dueño.'
+        );
+        return;
       }
     }
 
@@ -153,7 +186,9 @@ export function CreatePunishmentModal({
       setName('');
       setReason('');
       setEvidence('');
-      setDurationPreset('permanent');
+      setDurationPreset(
+        !isRequestMode && !canPermanentBan ? String(24 * 3600 * 1000) : 'permanent'
+      );
       onCreated();
       onClose();
     } catch {
@@ -254,12 +289,17 @@ export function CreatePunishmentModal({
                   onChange={(e) => setDurationPreset(e.target.value)}
                   className="w-full px-3 py-2.5 text-sm bg-[#070612] border border-violet-200/[0.14] rounded-md text-white focus:border-[#A855F7]"
                 >
-                  {DURATION_PRESETS.map((opt) => (
+                  {availablePresets.map((opt) => (
                     <option key={opt.value} value={opt.value} className="bg-[#0F0B1F]">
                       {opt.label}
                     </option>
                   ))}
                 </select>
+                {banDurationRestricted && (
+                  <p className="text-[11px] text-emerald-300/90 mt-1.5">
+                    Límite de Moderador: hasta 30 días. Baneos permanentes o mayores requieren Encargado o Dueño.
+                  </p>
+                )}
               </div>
 
               {durationPreset === 'custom' && (

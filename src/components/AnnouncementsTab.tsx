@@ -51,6 +51,7 @@ function getPriorityStyles(priority: AnnouncementItem['priority']) {
 
 function formatTargetLabel(target: AnnouncementItem['targetRole']): string {
   if (target === 'senior') return 'Solo Encargados';
+  if (target === 'mod') return 'Solo Moderadores';
   if (target === 'staff') return 'Solo Staff';
   return 'Todo el equipo';
 }
@@ -72,7 +73,7 @@ export function AnnouncementsTab({
 
   const [title, setTitle] = useState('');
   const [message, setMessage] = useState('');
-  const [targetRole, setTargetRole] = useState<'all' | 'senior' | 'staff'>('all');
+  const [targetRole, setTargetRole] = useState<'all' | 'senior' | 'mod' | 'staff'>('all');
   const [priority, setPriority] = useState<'normal' | 'important' | 'urgent'>('normal');
   const [pinned, setPinned] = useState(false);
   const [publishing, setPublishing] = useState(false);
@@ -325,11 +326,12 @@ export function AnnouncementsTab({
               <select
                 id="ann-target"
                 value={targetRole}
-                onChange={(e) => setTargetRole(e.target.value as 'all' | 'senior' | 'staff')}
+                onChange={(e) => setTargetRole(e.target.value as 'all' | 'senior' | 'mod' | 'staff')}
                 className="w-full px-3 py-2.5 text-sm bg-[#070612] border border-violet-200/[0.14] rounded-md text-white focus:border-[#A855F7]"
               >
                 <option value="all" className="bg-[#0F0B1F]">Todo el equipo</option>
                 <option value="staff" className="bg-[#0F0B1F]">Solo Staff</option>
+                <option value="mod" className="bg-[#0F0B1F]">Solo Moderadores</option>
                 <option value="senior" className="bg-[#0F0B1F]">Solo Encargados</option>
               </select>
             </div>

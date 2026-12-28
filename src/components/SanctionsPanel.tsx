@@ -26,6 +26,7 @@ import {
   formatDateTime,
   formatPunishmentType,
   formatRemaining,
+  formatRoleLabel,
   getRoleBadgeClass,
   getRoleDotClass,
   getTypeCategory,
@@ -122,13 +123,9 @@ function TypeIcon({ punishmentType }: { punishmentType: string }) {
 export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsPanelProps) {
   const isOnline = useOnlineStatus();
   const isOwner = session.role === 'owner';
-  const canModerate = session.role === 'owner' || session.role === 'senior';
-  const roleLabel =
-    session.role === 'owner'
-      ? 'Dueño'
-      : session.role === 'senior'
-        ? 'Encargado'
-        : 'Staff';
+  const isSupervisor = session.role === 'owner' || session.role === 'senior';
+  const canModerate = isSupervisor || session.role === 'mod';
+  const roleLabel = formatRoleLabel(session.role);
   const [activeTab, setActiveTab] = useState<PanelTab>('sanciones');
   const [searchInput, setSearchInput] = useState('');
   const [query, setQuery] = useState('');
@@ -181,20 +178,28 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
         { id: 'conexion', label: 'AdvancedBan' },
         { id: 'cuenta', label: 'Cuenta' },
       ]
-    : canModerate
+    : isSupervisor
       ? [
           { id: 'sanciones', label: 'Sanciones' },
           { id: 'solicitudes', label: 'Solicitudes', badge: pendingRequests },
           { id: 'anuncios', label: 'Anuncios', badge: unreadAnnouncements },
           { id: 'metricas', label: 'Métricas' },
+          { id: 'auditoria', label: 'Auditoría' },
           { id: 'cuenta', label: 'Cuenta' },
         ]
-      : [
-          { id: 'sanciones', label: 'Sanciones' },
-          { id: 'solicitudes', label: 'Mis solicitudes', badge: pendingRequests },
-          { id: 'anuncios', label: 'Anuncios', badge: unreadAnnouncements },
-          { id: 'cuenta', label: 'Cuenta' },
-        ];
+      : canModerate
+        ? [
+            { id: 'sanciones', label: 'Sanciones' },
+            { id: 'solicitudes', label: 'Solicitudes', badge: pendingRequests },
+            { id: 'anuncios', label: 'Anuncios', badge: unreadAnnouncements },
+            { id: 'cuenta', label: 'Cuenta' },
+          ]
+        : [
+            { id: 'sanciones', label: 'Sanciones' },
+            { id: 'solicitudes', label: 'Mis solicitudes', badge: pendingRequests },
+            { id: 'anuncios', label: 'Anuncios', badge: unreadAnnouncements },
+            { id: 'cuenta', label: 'Cuenta' },
+          ];
 
   useEffect(() => {
     let cancelled = false;
@@ -947,7 +952,7 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
           </>
         )}
 
-        {activeTab === 'metricas' && canModerate && (
+        {activeTab === 'metricas' && isSupervisor && (
           <MetricsTab token={session.token} onUnauthorized={onUnauthorized} />
         )}
 
@@ -974,7 +979,7 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
           />
         )}
 
-        {activeTab === 'auditoria' && isOwner && (
+        {activeTab === 'auditoria' && isSupervisor && (
           <AuditLogTab token={session.token} onUnauthorized={onUnauthorized} />
         )}
 
@@ -1207,6 +1212,7 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
         token={session.token}
         operatorName={session.username}
         mode={canModerate ? 'direct' : 'request'}
+        canPermanentBan={isSupervisor}
         onUnauthorized={onUnauthorized}
         onCreated={() => {
           if (canModerate) {
@@ -1214,7 +1220,7 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
           } else {
             setRequestsRefreshTick((t) => t + 1);
             setPendingRequests((c) => c + 1);
-            setRequestNotice('Tu solicitud fue enviada a revisión de un encargado.');
+            setRequestNotice('Tu solicitud fue enviada a revisión de un Moderador o Encargado.');
           }
         }}
         onClose={() => setCreateOpen(false)}
@@ -1223,7 +1229,7 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
       <PunishmentDetailModal
         record={selectedRecord}
         token={session.token}
-        canModerate={canModerate}
+        canModerate={isSupervisor}
         isImportMode={isImportMode}
         onUnauthorized={onUnauthorized}
         onChanged={(updated) => {

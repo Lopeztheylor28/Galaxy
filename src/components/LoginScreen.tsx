@@ -6,7 +6,7 @@ import { PWAInstallButton } from './PWAInstallButton';
 export interface AuthSession {
   token: string;
   username: string;
-  role: 'owner' | 'senior' | 'staff';
+  role: 'owner' | 'senior' | 'mod' | 'staff';
   source: 'env' | 'setup' | 'db';
 }
 
@@ -63,14 +63,19 @@ export function LoginScreen({ initialNotice = '', onAuthenticated }: LoginScreen
           const invData = (await invRes.json()) as {
             valid?: boolean;
             label?: string;
-            targetRole?: 'senior' | 'staff';
+            targetRole?: 'senior' | 'mod' | 'staff';
             error?: string;
           };
 
           if (cancelled) return;
           if (invRes.ok && invData.valid) {
             setInviteToken(rawInvite);
-            const roleTag = invData.targetRole === 'senior' ? 'Encargado' : 'Staff';
+            const roleTag =
+              invData.targetRole === 'senior'
+                ? 'Encargado'
+                : invData.targetRole === 'mod'
+                  ? 'Moderador'
+                  : 'Staff';
             setInviteLabel(`${roleTag} · ${invData.label || 'Galaxy Network'}`);
             setMode('register');
             return;
@@ -151,7 +156,7 @@ export function LoginScreen({ initialNotice = '', onAuthenticated }: LoginScreen
       const data = (await res.json()) as {
         token?: string;
         username?: string;
-        role?: 'owner' | 'senior' | 'staff';
+        role?: 'owner' | 'senior' | 'mod' | 'staff';
         source?: 'env' | 'setup' | 'db';
         error?: string;
       };

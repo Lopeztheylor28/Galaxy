@@ -250,13 +250,13 @@ export function exportPunishmentsCsv(records: PunishmentRecord[]): void {
 }
 
 export type AuditCategoryFilter = 'all' | 'sanction' | 'edit' | 'unban' | 'team' | 'security';
-export type AuditRoleFilter = 'all' | 'owner' | 'senior' | 'staff';
+export type AuditRoleFilter = 'all' | 'owner' | 'senior' | 'mod' | 'staff';
 
 export interface AuditLogRecord {
   id: number | string;
   createdAt: number;
   actorUsername: string;
-  actorRole: 'owner' | 'senior' | 'staff';
+  actorRole: 'owner' | 'senior' | 'mod' | 'staff';
   action: string;
   category: 'sanction' | 'edit' | 'unban' | 'team' | 'security';
   targetName: string;
@@ -315,23 +315,26 @@ export function formatAuditAction(action: string): string {
   }
 }
 
-export type PanelRole = 'owner' | 'senior' | 'staff';
+export type PanelRole = 'owner' | 'senior' | 'mod' | 'staff';
 
 export function formatRoleLabel(role: PanelRole): string {
   if (role === 'owner') return 'Dueño';
   if (role === 'senior') return 'Encargado';
+  if (role === 'mod') return 'Moderador';
   return 'Staff';
 }
 
 export function getRoleTextClass(role: PanelRole): string {
   if (role === 'owner') return 'text-amber-300';
   if (role === 'senior') return 'text-[#D8B4FE]';
+  if (role === 'mod') return 'text-emerald-300';
   return 'text-[#7DD3FC]';
 }
 
 export function getRoleDotClass(role: PanelRole): string {
   if (role === 'owner') return 'bg-amber-400';
   if (role === 'senior') return 'bg-purple-400';
+  if (role === 'mod') return 'bg-emerald-400';
   return 'bg-sky-400';
 }
 
@@ -342,7 +345,16 @@ export function getRoleBadgeClass(role: PanelRole): string {
   if (role === 'senior') {
     return 'bg-purple-500/15 text-[#E9D5FF] border border-purple-400/35';
   }
+  if (role === 'mod') {
+    return 'bg-emerald-500/12 text-emerald-200 border border-emerald-400/35';
+  }
   return 'bg-sky-500/12 text-[#BAE6FD] border border-sky-400/35';
+}
+
+export const MAX_MOD_BAN_MS = 30 * 24 * 3600 * 1000;
+
+export function isModRestrictedBan(kind: string, durationMs: number): boolean {
+  return kind === 'ban' && (durationMs === -1 || durationMs > MAX_MOD_BAN_MS);
 }
 
 export interface AnnouncementItem {
@@ -352,7 +364,7 @@ export interface AnnouncementItem {
   authorRole: PanelRole;
   title: string;
   message: string;
-  targetRole: 'all' | 'senior' | 'staff';
+  targetRole: 'all' | 'senior' | 'mod' | 'staff';
   priority: 'normal' | 'important' | 'urgent';
   pinned: boolean;
   isRead: boolean;
@@ -371,7 +383,7 @@ export interface SanctionRequestItem {
   evidence: string | null;
   status: 'pending' | 'approved' | 'rejected';
   reviewedBy: string | null;
-  reviewedRole: 'owner' | 'senior' | null;
+  reviewedRole: 'owner' | 'senior' | 'mod' | null;
   reviewedAt: number | null;
   reviewNote: string | null;
   appliedPunishmentId: string | null;

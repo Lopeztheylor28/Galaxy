@@ -307,6 +307,7 @@ export function AuditLogTab({ token, onUnauthorized }: AuditLogTabProps) {
             <option value="all" className="bg-[#0F0B1F]">Todos los rangos</option>
             <option value="owner" className="bg-[#0F0B1F]">Dueño</option>
             <option value="senior" className="bg-[#0F0B1F]">Encargado</option>
+            <option value="mod" className="bg-[#0F0B1F]">Moderador</option>
             <option value="staff" className="bg-[#0F0B1F]">Staff</option>
           </select>
 

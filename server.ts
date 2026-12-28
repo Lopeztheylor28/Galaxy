@@ -8,8 +8,41 @@ import { createServer as createViteServer } from 'vite';
 
 type StatusFilter = 'all' | 'active' | 'history';
 type TypeFilter = 'all' | 'ban' | 'mute' | 'warning' | 'kick';
-type UserRole = 'owner' | 'senior' | 'staff';
+type UserRole = 'owner' | 'senior' | 'mod' | 'staff';
+type StaffRole = 'senior' | 'mod' | 'staff';
 type AuditCategory = 'sanction' | 'edit' | 'unban' | 'team' | 'security';
+
+const MAX_MOD_BAN_MS = 30 * 24 * 3600 * 1000;
+
+function normalizeStaffRole(raw: unknown): StaffRole {
+  if (raw === 'senior') return 'senior';
+  if (raw === 'mod') return 'mod';
+  return 'staff';
+}
+
+function normalizeUserRole(raw: unknown): UserRole {
+  if (raw === 'owner') return 'owner';
+  return normalizeStaffRole(raw);
+}
+
+function roleLabelEs(role: UserRole): string {
+  if (role === 'owner') return 'Dueño';
+  if (role === 'senior') return 'Encargado';
+  if (role === 'mod') return 'Moderador';
+  return 'Staff';
+}
+
+function isModRestrictedBan(kind: string, durationMs: number): boolean {
+  return kind === 'ban' && (durationMs === -1 || durationMs > MAX_MOD_BAN_MS);
+}
+
+function isSupervisorRole(role: UserRole | undefined): boolean {
+  return role === 'owner' || role === 'senior';
+}
+
+function isModeratorRole(role: UserRole | undefined): boolean {
+  return role === 'owner' || role === 'senior' || role === 'mod';
+}
 
 interface AuditLogRow {
   id: number | string;
@@ -58,7 +91,7 @@ interface StaffUserRow {
   username: string;
   password_salt: string;
   password_hash: string;
-  role: 'senior' | 'staff';
+  role: StaffRole;
   active: number;
   created_at: number;
   last_login_at: number | null;
@@ -72,7 +105,7 @@ interface InviteRow {
   id: number;
   token_hash: string;
   label: string;
-  target_role: 'senior' | 'staff';
+  target_role: StaffRole;
   created_by: string;
   created_at: number;
   expires_at: number;
@@ -232,7 +265,10 @@ function verifySessionToken(token: string): AuthSessionPayload | null {
       typeof parsed.sub !== 'string' ||
       typeof parsed.jti !== 'string' ||
       typeof parsed.exp !== 'number' ||
-      (parsed.role !== 'owner' && parsed.role !== 'senior' && parsed.role !== 'staff') ||
+      (parsed.role !== 'owner' &&
+        parsed.role !== 'senior' &&
+        parsed.role !== 'mod' &&
+        parsed.role !== 'staff') ||
       (parsed.src !== 'env' && parsed.src !== 'setup' && parsed.src !== 'db')
     ) {
       return null;
@@ -674,7 +710,7 @@ async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction
           });
           return;
         }
-        payload.role = row.role === 'senior' ? 'senior' : 'staff';
+        payload.role = normalizeStaffRole(row.role);
       }
     } catch {
       res.status(503).json({ error: 'No se pudo validar tu sesión en este momento.' });
@@ -694,10 +730,20 @@ function requireOwner(req: AuthedRequest, res: Response, next: NextFunction): vo
   next();
 }
 
-function requireModerator(req: AuthedRequest, res: Response, next: NextFunction): void {
-  if (!req.admin || (req.admin.role !== 'owner' && req.admin.role !== 'senior')) {
+function requireSupervisor(req: AuthedRequest, res: Response, next: NextFunction): void {
+  if (!req.admin || !isSupervisorRole(req.admin.role)) {
     res.status(403).json({
-      error: 'Solo el dueño o los rangos superiores pueden aplicar o quitar sanciones.',
+      error: 'Solo un Encargado o el Dueño pueden realizar esta acción.',
+    });
+    return;
+  }
+  next();
+}
+
+function requireModerator(req: AuthedRequest, res: Response, next: NextFunction): void {
+  if (!req.admin || !isModeratorRole(req.admin.role)) {
+    res.status(403).json({
+      error: 'Solo el Dueño, Encargados o Moderadores pueden realizar esta acción.',
     });
     return;
   }
@@ -870,7 +916,7 @@ async function startServer() {
       res.json({
         valid: true,
         label: invite.label || 'Equipo de Galaxy Network',
-        targetRole: invite.target_role === 'senior' ? 'senior' : 'staff',
+        targetRole: normalizeStaffRole(invite.target_role),
         expiresAt: Number(invite.expires_at),
       });
     } catch {
@@ -966,8 +1012,7 @@ async function startServer() {
           return;
         }
 
-        const assignedRole: 'senior' | 'staff' =
-          invite.target_role === 'senior' ? 'senior' : 'staff';
+        const assignedRole: StaffRole = normalizeStaffRole(invite.target_role);
         const now = Date.now();
         const { salt, hash } = hashPassword(rawPass);
         const [insertResult] = await conn.query(
@@ -982,6 +1027,7 @@ async function startServer() {
         );
 
         const uid = Number((insertResult as mysql.ResultSetHeader).insertId);
+        const assignedLabel = roleLabelEs(assignedRole);
         await logAuditEvent(conn, {
           actorUsername: rawUser,
           actorRole: assignedRole,
@@ -989,9 +1035,9 @@ async function startServer() {
           category: 'team',
           targetName: rawUser,
           targetId: uid,
-          summary: `Se registró mediante enlace de invitación con rango ${assignedRole === 'senior' ? 'Encargado' : 'Staff'}`,
+          summary: `Se registró mediante enlace de invitación con rango ${assignedLabel}`,
           details: {
-            rango: assignedRole === 'senior' ? 'Encargado' : 'Staff',
+            rango: assignedLabel,
             invitacionId: invite.id,
           },
         });
@@ -1226,8 +1272,7 @@ async function startServer() {
           );
 
           if (changedCountry || changedNetwork) {
-            const resolvedRoleForLog: 'senior' | 'staff' =
-              staff.role === 'senior' ? 'senior' : 'staff';
+            const resolvedRoleForLog: StaffRole = normalizeStaffRole(staff.role);
             const prevLoc = `${prevCountry || 'N/D'} (${prevIp || 'N/D'})`;
             const nextLoc = `${currentCountry || 'N/D'} (${maskedCurrentIp})`;
             try {
@@ -1254,7 +1299,7 @@ async function startServer() {
               `La cuenta de staff **${staff.username}** inició sesión desde un país o red diferente al habitual.`,
               [
                 { name: 'Usuario', value: staff.username, inline: true },
-                { name: 'Rango', value: resolvedRoleForLog === 'senior' ? 'Encargado' : 'Staff', inline: true },
+                { name: 'Rango', value: roleLabelEs(resolvedRoleForLog), inline: true },
                 { name: 'Ubicación anterior', value: prevLoc, inline: false },
                 { name: 'Nueva ubicación', value: nextLoc, inline: false },
               ],
@@ -1263,8 +1308,7 @@ async function startServer() {
           }
 
           clearAttempts(clientKey);
-          const resolvedRole: 'senior' | 'staff' =
-            staff.role === 'senior' ? 'senior' : 'staff';
+          const resolvedRole: StaffRole = normalizeStaffRole(staff.role);
           const newJti = crypto.randomUUID();
           await db.query(
             `INSERT INTO \`panel_active_sessions\` (account_key, active_jti, updated_at)
@@ -1323,12 +1367,11 @@ async function startServer() {
           ]);
         }
         const accountKey = getAccountKey(req.admin.sub, req.admin.src, req.admin.uid);
-        const roleClause =
-          req.admin.role === 'owner'
-            ? '1=1'
-            : req.admin.role === 'senior'
-              ? `a.target_role IN ('all', 'senior')`
-              : `a.target_role IN ('all', 'staff')`;
+        const roleClause = isSupervisorRole(req.admin.role)
+          ? '1=1'
+          : req.admin.role === 'mod'
+            ? `a.target_role IN ('all', 'mod')`
+            : `a.target_role IN ('all', 'staff')`;
         const [unreadRows] = await db.query(
           `SELECT COUNT(*) AS cnt
            FROM \`panel_announcements\` a
@@ -1341,7 +1384,7 @@ async function startServer() {
           unreadAnnouncements = Number((unreadRows[0] as { cnt?: number }).cnt || 0);
         }
 
-        const isMod = req.admin.role === 'owner' || req.admin.role === 'senior';
+        const isMod = isModeratorRole(req.admin.role);
         const [reqRows] = await db.query(
           isMod
             ? `SELECT COUNT(*) AS cnt FROM \`panel_sanction_requests\` WHERE status = 'pending'`
@@ -1489,7 +1532,7 @@ async function startServer() {
           return {
             id: row.id,
             username: row.username,
-            role: row.role === 'senior' ? 'senior' : 'staff',
+            role: normalizeStaffRole(row.role),
             active: Number(row.active) === 1,
             createdAt: Number(row.created_at),
             lastLoginAt: row.last_login_at ? Number(row.last_login_at) : null,
@@ -1505,7 +1548,7 @@ async function startServer() {
           return {
             id: row.id,
             label: row.label,
-            targetRole: row.target_role === 'senior' ? 'senior' : 'staff',
+            targetRole: normalizeStaffRole(row.target_role),
             createdBy: row.created_by,
             createdAt: Number(row.created_at),
             expiresAt: Number(row.expires_at),
@@ -1531,8 +1574,8 @@ async function startServer() {
 
     const label =
       typeof req.body?.label === 'string' ? req.body.label.trim().slice(0, 64) : '';
-    const targetRole: 'senior' | 'staff' =
-      req.body?.targetRole === 'senior' ? 'senior' : 'staff';
+    const targetRole: StaffRole = normalizeStaffRole(req.body?.targetRole);
+    const targetRoleLabel = roleLabelEs(targetRole);
     const rawHours = Number(req.body?.expiresInHours);
     const expiresInHours =
       Number.isFinite(rawHours) && rawHours >= 1 ? Math.min(Math.floor(rawHours), 720) : 72;
@@ -1547,7 +1590,13 @@ async function startServer() {
       const now = Date.now();
       const expiresAt = now + expiresInHours * 3600 * 1000;
 
-      const inviteLabel = label || (targetRole === 'senior' ? 'Alto rango' : 'Invitación de staff');
+      const inviteLabel =
+        label ||
+        (targetRole === 'senior'
+          ? 'Encargado'
+          : targetRole === 'mod'
+            ? 'Moderador'
+            : 'Invitación de staff');
       const [result] = await db.query(
         `INSERT INTO \`panel_invites\` (token_hash, label, target_role, created_by, created_at, expires_at, max_uses, uses_count, revoked)
          VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0)`,
@@ -1570,9 +1619,9 @@ async function startServer() {
         category: 'team',
         targetName: inviteLabel,
         targetId: inviteId,
-        summary: `Creó enlace de invitación para ${targetRole === 'senior' ? 'Encargado' : 'Staff'} (${maxUses} uso${maxUses === 1 ? '' : 's'})`,
+        summary: `Creó enlace de invitación para ${targetRoleLabel} (${maxUses} uso${maxUses === 1 ? '' : 's'})`,
         details: {
-          rango: targetRole === 'senior' ? 'Encargado' : 'Staff',
+          rango: targetRoleLabel,
           expiraHoras: expiresInHours,
           usosMaximos: maxUses,
         },
@@ -1637,9 +1686,13 @@ async function startServer() {
       sets.push('active = ?');
       params.push(req.body.active ? 1 : 0);
     }
-    if (req.body?.role === 'senior' || req.body?.role === 'staff') {
+    const requestedRole: StaffRole | null =
+      req.body?.role === 'senior' || req.body?.role === 'mod' || req.body?.role === 'staff'
+        ? req.body.role
+        : null;
+    if (requestedRole) {
       sets.push('role = ?');
-      params.push(req.body.role);
+      params.push(requestedRole);
     }
 
     if (sets.length === 0) {
@@ -1663,14 +1716,13 @@ async function startServer() {
 
       await db.query(`UPDATE \`panel_users\` SET ${sets.join(', ')} WHERE id = ?`, [...params, id]);
 
+      const prevRoleNorm = normalizeStaffRole(prevUser.role);
       const changes: string[] = [];
       if (typeof req.body?.active === 'boolean' && (req.body.active ? 1 : 0) !== Number(prevUser.active)) {
         changes.push(req.body.active ? 'reactivó la cuenta' : 'suspendió la cuenta');
       }
-      if ((req.body?.role === 'senior' || req.body?.role === 'staff') && req.body.role !== prevUser.role) {
-        changes.push(
-          `cambió el rango a ${req.body.role === 'senior' ? 'Encargado' : 'Staff'}`
-        );
+      if (requestedRole && requestedRole !== prevRoleNorm) {
+        changes.push(`cambió el rango a ${roleLabelEs(requestedRole)}`);
       }
 
       await logAuditEvent(db, {
@@ -1682,15 +1734,8 @@ async function startServer() {
         targetId: id,
         summary: changes.length > 0 ? `Actualizó a ${prevUser.username}: ${changes.join(' y ')}` : `Actualizó la cuenta de ${prevUser.username}`,
         details: {
-          rangoAnterior: prevUser.role === 'senior' ? 'Encargado' : 'Staff',
-          rangoNuevo:
-            req.body?.role === 'senior'
-              ? 'Encargado'
-              : req.body?.role === 'staff'
-                ? 'Staff'
-                : prevUser.role === 'senior'
-                  ? 'Encargado'
-                  : 'Staff',
+          rangoAnterior: roleLabelEs(prevRoleNorm),
+          rangoNuevo: roleLabelEs(requestedRole || prevRoleNorm),
           estadoNuevo:
             typeof req.body?.active === 'boolean'
               ? req.body.active
@@ -1726,6 +1771,7 @@ async function startServer() {
         : undefined;
       await db.query(`DELETE FROM \`panel_users\` WHERE id = ?`, [id]);
       if (prevUser) {
+        const deletedRoleLabel = roleLabelEs(normalizeStaffRole(prevUser.role));
         await logAuditEvent(db, {
           actorUsername: req.admin?.sub || 'owner',
           actorRole: req.admin?.role || 'owner',
@@ -1733,9 +1779,9 @@ async function startServer() {
           category: 'team',
           targetName: prevUser.username,
           targetId: id,
-          summary: `Eliminó la cuenta de ${prevUser.username} (${prevUser.role === 'senior' ? 'Encargado' : 'Staff'})`,
+          summary: `Eliminó la cuenta de ${prevUser.username} (${deletedRoleLabel})`,
           details: {
-            rango: prevUser.role === 'senior' ? 'Encargado' : 'Staff',
+            rango: deletedRoleLabel,
           },
         });
       }
@@ -1781,7 +1827,7 @@ async function startServer() {
         targetId: id,
         summary: `Cerró todas las sesiones activas de ${targetUser.username} (botón de pánico)`,
         details: {
-          rango: targetUser.role === 'senior' ? 'Encargado' : 'Staff',
+          rango: roleLabelEs(normalizeStaffRole(targetUser.role)),
         },
       });
       await sendDiscordAlert(
@@ -2018,6 +2064,13 @@ async function startServer() {
       return;
     }
 
+    if (req.admin?.role === 'mod' && isModRestrictedBan(rawKind, durationMs)) {
+      res.status(403).json({
+        error: 'Los Moderadores solo pueden aplicar baneos temporales de hasta 30 días. Los baneos permanentes o mayores requieren un Encargado o Dueño.',
+      });
+      return;
+    }
+
     const now = Date.now();
     const endMs = isInstantKick ? now : durationMs === -1 ? -1 : now + durationMs;
     const reasonValue = rawReason || 'none';
@@ -2128,7 +2181,7 @@ async function startServer() {
   });
 
   // Owner & senior (Encargado) only: Update duration (temp <-> permanent) or reason of an active punishment
-  app.patch('/api/punishments/:id', requireAuth, requireModerator, async (req: AuthedRequest, res) => {
+  app.patch('/api/punishments/:id', requireAuth, requireSupervisor, async (req: AuthedRequest, res) => {
     const db = getPool();
     const id = Number(req.params.id);
     if (!db || !Number.isInteger(id) || id <= 0) {
@@ -2257,7 +2310,7 @@ async function startServer() {
   });
 
   // Owner & senior (Encargado) only: Lift active punishment (unban/unmute/unwarn) or remove kick from history
-  app.delete('/api/punishments/:id', requireAuth, requireModerator, async (req: AuthedRequest, res) => {
+  app.delete('/api/punishments/:id', requireAuth, requireSupervisor, async (req: AuthedRequest, res) => {
     const db = getPool();
     const id = Number(req.params.id);
     const scope = req.query.scope === 'history' ? 'history' : 'active';
@@ -2386,8 +2439,8 @@ async function startServer() {
     }
   });
 
-  // Moderator-only: Staff ranking & moderation activity metrics
-  app.get('/api/metrics', requireAuth, requireModerator, async (req, res) => {
+  // Supervisor-only (owner & senior): Staff ranking & moderation activity metrics
+  app.get('/api/metrics', requireAuth, requireSupervisor, async (req, res) => {
     const rawRange = typeof req.query.range === 'string' ? req.query.range : '30d';
     const range: '7d' | '30d' | 'all' =
       rawRange === '7d' || rawRange === 'all' ? rawRange : '30d';
@@ -2633,8 +2686,8 @@ async function startServer() {
     }
   });
 
-  // Owner-only: Read-only Audit Log query
-  app.get('/api/audit-logs', requireAuth, requireOwner, async (req, res) => {
+  // Supervisor-only (owner & senior): Read-only Audit Log query
+  app.get('/api/audit-logs', requireAuth, requireSupervisor, async (req, res) => {
     const db = getPool();
     if (!db) {
       res.json({
@@ -2673,7 +2726,7 @@ async function startServer() {
       clauses.push('category = ?');
       params.push(rawCategory);
     }
-    if (rawRole === 'owner' || rawRole === 'senior' || rawRole === 'staff') {
+    if (rawRole === 'owner' || rawRole === 'senior' || rawRole === 'mod' || rawRole === 'staff') {
       clauses.push('actor_role = ?');
       params.push(rawRole);
     }
@@ -2741,12 +2794,7 @@ async function startServer() {
             id: row.id,
             createdAt: Number(row.created_at),
             actorUsername: row.actor_username,
-            actorRole:
-              row.actor_role === 'owner'
-                ? 'owner'
-                : row.actor_role === 'senior'
-                  ? 'senior'
-                  : 'staff',
+            actorRole: normalizeUserRole(row.actor_role),
             action: row.action,
             category: row.category,
             targetName: row.target_name,
@@ -2789,13 +2837,12 @@ async function startServer() {
       return;
     }
     const accountKey = getAccountKey(req.admin.sub, req.admin.src, req.admin.uid);
-    const isMod = req.admin.role === 'owner' || req.admin.role === 'senior';
-    const roleClause =
-      req.admin.role === 'owner'
-        ? '1=1'
-        : req.admin.role === 'senior'
-          ? `a.target_role IN ('all', 'senior')`
-          : `a.target_role IN ('all', 'staff')`;
+    const isSup = isSupervisorRole(req.admin.role);
+    const roleClause = isSup
+      ? '1=1'
+      : req.admin.role === 'mod'
+        ? `a.target_role IN ('all', 'mod')`
+        : `a.target_role IN ('all', 'staff')`;
     try {
       await ensureStaffTables(db);
       const [rowsResult] = await db.query(
@@ -2818,21 +2865,18 @@ async function startServer() {
         id: Number(row.id),
         createdAt: Number(row.created_at),
         authorUsername: String(row.author_username || ''),
-        authorRole:
-          row.author_role === 'owner'
-            ? 'owner'
-            : row.author_role === 'senior'
-              ? 'senior'
-              : 'staff',
+        authorRole: normalizeUserRole(row.author_role),
         title: String(row.title || ''),
         message: String(row.message || ''),
         targetRole:
-          row.target_role === 'senior' || row.target_role === 'staff' ? row.target_role : 'all',
+          row.target_role === 'senior' || row.target_role === 'mod' || row.target_role === 'staff'
+            ? row.target_role
+            : 'all',
         priority:
           row.priority === 'urgent' || row.priority === 'important' ? row.priority : 'normal',
         pinned: Boolean(Number(row.pinned || 0)),
         isRead: Boolean(Number(row.is_read || 0)),
-        readCount: isMod ? Number(row.read_count || 0) : undefined,
+        readCount: isSup ? Number(row.read_count || 0) : undefined,
       }));
       const unreadCount = items.reduce((acc, item) => acc + (item.isRead ? 0 : 1), 0);
       res.json({ configured: true, connected: true, items, unreadCount });
@@ -2847,7 +2891,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/announcements', requireAuth, requireModerator, async (req: AuthedRequest, res) => {
+  app.post('/api/announcements', requireAuth, requireSupervisor, async (req: AuthedRequest, res) => {
     const db = getPool();
     if (!db || !req.admin) {
       res.status(503).json({ error: 'La base de datos MySQL no está configurada.' });
@@ -2856,7 +2900,9 @@ async function startServer() {
     const title = typeof req.body?.title === 'string' ? req.body.title.trim().slice(0, 120) : '';
     const message = typeof req.body?.message === 'string' ? req.body.message.trim().slice(0, 2000) : '';
     const targetRole =
-      req.body?.targetRole === 'senior' || req.body?.targetRole === 'staff'
+      req.body?.targetRole === 'senior' ||
+      req.body?.targetRole === 'mod' ||
+      req.body?.targetRole === 'staff'
         ? req.body.targetRole
         : 'all';
     const priority =
@@ -2886,7 +2932,13 @@ async function startServer() {
         [newId, accountKey, now]
       );
       const targetLabel =
-        targetRole === 'senior' ? 'Encargados' : targetRole === 'staff' ? 'Staff' : 'Todo el equipo';
+        targetRole === 'senior'
+          ? 'Encargados'
+          : targetRole === 'mod'
+            ? 'Moderadores'
+            : targetRole === 'staff'
+              ? 'Staff'
+              : 'Todo el equipo';
       await logAuditEvent(db, {
         actorUsername: req.admin.sub,
         actorRole: req.admin.role,
@@ -2904,7 +2956,14 @@ async function startServer() {
           { name: 'Publicado por', value: req.admin.sub, inline: true },
           {
             name: 'Dirigido a',
-            value: targetRole === 'senior' ? 'Encargados' : targetRole === 'staff' ? 'Staff' : 'Todos',
+            value:
+              targetRole === 'senior'
+                ? 'Encargados'
+                : targetRole === 'mod'
+                  ? 'Moderadores'
+                  : targetRole === 'staff'
+                    ? 'Staff'
+                    : 'Todos',
             inline: true,
           },
         ],
@@ -2923,12 +2982,11 @@ async function startServer() {
       return;
     }
     const accountKey = getAccountKey(req.admin.sub, req.admin.src, req.admin.uid);
-    const roleClause =
-      req.admin.role === 'owner'
-        ? '1=1'
-        : req.admin.role === 'senior'
-          ? `target_role IN ('all', 'senior')`
-          : `target_role IN ('all', 'staff')`;
+    const roleClause = isSupervisorRole(req.admin.role)
+      ? '1=1'
+      : req.admin.role === 'mod'
+        ? `target_role IN ('all', 'mod')`
+        : `target_role IN ('all', 'staff')`;
     try {
       await ensureStaffTables(db);
       await db.query(
@@ -2967,7 +3025,7 @@ async function startServer() {
     }
   });
 
-  app.delete('/api/announcements/:id', requireAuth, requireModerator, async (req: AuthedRequest, res) => {
+  app.delete('/api/announcements/:id', requireAuth, requireSupervisor, async (req: AuthedRequest, res) => {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) {
       res.status(400).json({ error: 'ID inválido.' });
@@ -3020,7 +3078,7 @@ async function startServer() {
       return;
     }
     const statusParam = typeof req.query.status === 'string' ? req.query.status : 'all';
-    const isMod = req.admin.role === 'owner' || req.admin.role === 'senior';
+    const isMod = isModeratorRole(req.admin.role);
     const accountKey = getAccountKey(req.admin.sub, req.admin.src, req.admin.uid);
     const clauses: string[] = [];
     const params: Array<string | number> = [];
@@ -3060,12 +3118,7 @@ async function startServer() {
           id: Number(r.id),
           createdAt: Number(r.created_at),
           requesterUsername: String(r.requester_username || ''),
-          requesterRole:
-            r.requester_role === 'owner'
-              ? 'owner'
-              : r.requester_role === 'senior'
-                ? 'senior'
-                : 'staff',
+          requesterRole: normalizeUserRole(r.requester_role),
           targetName: String(r.target_name || ''),
           kind: String(r.kind || 'ban') as 'ban' | 'mute' | 'warning' | 'kick',
           durationMs: Number(r.duration_ms),
@@ -3074,11 +3127,9 @@ async function startServer() {
           status: String(r.status || 'pending') as 'pending' | 'approved' | 'rejected',
           reviewedBy: r.reviewed_by ? String(r.reviewed_by) : null,
           reviewedRole:
-            r.reviewed_role === 'owner'
-              ? 'owner'
-              : r.reviewed_role === 'senior'
-                ? 'senior'
-                : null,
+            r.reviewed_role === 'owner' || r.reviewed_role === 'senior' || r.reviewed_role === 'mod'
+              ? r.reviewed_role
+              : null,
           reviewedAt: r.reviewed_at ? Number(r.reviewed_at) : null,
           reviewNote: r.review_note ? String(r.review_note) : null,
           appliedPunishmentId: r.applied_punishment_id ? String(r.applied_punishment_id) : null,
@@ -3253,6 +3304,14 @@ async function startServer() {
           },
         });
         res.json({ ok: true, status: 'rejected' });
+        return;
+      }
+
+      if (req.admin.role === 'mod' && isModRestrictedBan(rawKind, durationMs)) {
+        res.status(403).json({
+          error:
+            'Esta solicitud pide un baneo permanente o mayor a 30 días. Solo un Encargado o el Dueño puede aprobarla.',
+        });
         return;
       }
 

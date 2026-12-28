@@ -33,8 +33,33 @@ export interface Env {
 
 type StatusFilter = 'all' | 'active' | 'history';
 type TypeFilter = 'all' | 'ban' | 'mute' | 'warning' | 'kick';
-type UserRole = 'owner' | 'senior' | 'staff';
+type UserRole = 'owner' | 'senior' | 'mod' | 'staff';
+type StaffRole = 'senior' | 'mod' | 'staff';
 type AuditCategory = 'sanction' | 'edit' | 'unban' | 'team' | 'security';
+
+const MAX_MOD_BAN_MS = 30 * 24 * 3600 * 1000;
+
+function normalizeStaffRole(raw: unknown): StaffRole {
+  if (raw === 'senior') return 'senior';
+  if (raw === 'mod') return 'mod';
+  return 'staff';
+}
+
+function normalizeUserRole(raw: unknown): UserRole {
+  if (raw === 'owner') return 'owner';
+  return normalizeStaffRole(raw);
+}
+
+function roleLabelEs(role: UserRole): string {
+  if (role === 'owner') return 'Dueño';
+  if (role === 'senior') return 'Encargado';
+  if (role === 'mod') return 'Moderador';
+  return 'Staff';
+}
+
+function isModRestrictedBan(kind: string, durationMs: number): boolean {
+  return kind === 'ban' && (durationMs === -1 || durationMs > MAX_MOD_BAN_MS);
+}
 
 interface PunishmentRow {
   id: number | string;
@@ -53,7 +78,7 @@ interface StaffUserRow {
   username: string;
   password_salt: string;
   password_hash: string;
-  role: 'senior' | 'staff';
+  role: StaffRole;
   active: number;
   created_at: number;
   last_login_at: number | null;
@@ -67,7 +92,7 @@ interface InviteRow {
   id: number;
   token_hash: string;
   label: string;
-  target_role: 'senior' | 'staff';
+  target_role: StaffRole;
   created_by: string;
   created_at: number;
   expires_at: number;
@@ -192,7 +217,10 @@ function verifySessionToken(token: string, secret: string): AuthSessionPayload |
       typeof parsed.sub !== 'string' ||
       typeof parsed.jti !== 'string' ||
       typeof parsed.exp !== 'number' ||
-      (parsed.role !== 'owner' && parsed.role !== 'senior' && parsed.role !== 'staff') ||
+      (parsed.role !== 'owner' &&
+        parsed.role !== 'senior' &&
+        parsed.role !== 'mod' &&
+        parsed.role !== 'staff') ||
       (parsed.src !== 'env' && parsed.src !== 'db')
     ) {
       return null;
@@ -801,7 +829,7 @@ async function authenticate(
               message: 'Tu sesión fue cerrada por seguridad. Inicia sesión nuevamente.',
             };
           }
-          payload.role = row.role === 'senior' ? 'senior' : 'staff';
+          payload.role = normalizeStaffRole(row.role);
         }
         return { ok: true as const };
       });
@@ -822,8 +850,12 @@ function isOwner(admin: AuthSessionPayload): boolean {
   return admin.role === 'owner';
 }
 
-function isModerator(admin: AuthSessionPayload): boolean {
+function isSupervisor(admin: AuthSessionPayload): boolean {
   return admin.role === 'owner' || admin.role === 'senior';
+}
+
+function isModerator(admin: AuthSessionPayload): boolean {
+  return admin.role === 'owner' || admin.role === 'senior' || admin.role === 'mod';
 }
 
 async function handleApi(request: Request, env: Env, url: URL): Promise<Response> {
@@ -880,7 +912,7 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
           return jsonResponse({
             valid: true,
             label: invite.label || 'Equipo de Galaxy Network',
-            targetRole: invite.target_role === 'senior' ? 'senior' : 'staff',
+            targetRole: normalizeStaffRole(invite.target_role),
             expiresAt: Number(invite.expires_at),
           });
         })) || jsonResponse({ valid: false, error: 'Sin base de datos configurada.' }, 503)
@@ -981,8 +1013,7 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
               return jsonResponse({ error: 'Ese nombre de usuario ya está registrado.' }, 409);
             }
 
-            const assignedRole: 'senior' | 'staff' =
-              invite.target_role === 'senior' ? 'senior' : 'staff';
+            const assignedRole: StaffRole = normalizeStaffRole(invite.target_role);
             const now = Date.now();
             const { salt, hash } = hashPassword(rawPass);
             const [insertResult] = await conn.query(
@@ -1004,9 +1035,9 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
               category: 'team',
               targetName: rawUser,
               targetId: uid,
-              summary: `Se registró mediante enlace de invitación con rango ${assignedRole === 'senior' ? 'Encargado' : 'Staff'}`,
+              summary: `Se registró mediante enlace de invitación con rango ${roleLabelEs(assignedRole)}`,
               details: {
-                rango: assignedRole === 'senior' ? 'Encargado' : 'Staff',
+                rango: roleLabelEs(assignedRole),
                 invitacionId: invite.id,
               },
             });
@@ -1157,7 +1188,7 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
               (!prevCountry || !currentCountry || getIpPrefix(prevMaskedIp) !== getIpPrefix(currentMaskedIp))
           );
 
-          const resolvedRole: 'senior' | 'staff' = staff.role === 'senior' ? 'senior' : 'staff';
+          const resolvedRole: StaffRole = normalizeStaffRole(staff.role);
           const nowLoginMs = Date.now();
           const nextSv = Number(staff.session_version || 1) + 1;
           await conn.query(
@@ -1181,14 +1212,14 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
               details: {
                 ubicacionAnterior: prevLoc,
                 ubicacionNueva: nextLoc,
-                rango: resolvedRole === 'senior' ? 'Encargado' : 'Staff',
+                rango: roleLabelEs(resolvedRole),
               },
             });
             await sendDiscordAlert(env, {
               title: countryChanged
                 ? '⚠️ Inicio de sesión desde otro país'
                 : '⚠️ Inicio de sesión desde otra red',
-              description: `La cuenta **${staff.username}** (${resolvedRole === 'senior' ? 'Encargado' : 'Staff'}) inició sesión desde una ubicación distinta a la habitual.`,
+              description: `La cuenta **${staff.username}** (${roleLabelEs(resolvedRole)}) inició sesión desde una ubicación distinta a la habitual.`,
               color: countryChanged ? 0xef4444 : 0xf59e0b,
               fields: [
                 { name: 'Ubicación anterior', value: prevLoc, inline: true },
@@ -1265,12 +1296,11 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
             );
           }
           const accountKey = getAccountKey(admin.sub, admin.src, admin.uid);
-          const roleClause =
-            admin.role === 'owner'
-              ? '1=1'
-              : admin.role === 'senior'
-                ? `a.target_role IN ('all', 'senior')`
-                : `a.target_role IN ('all', 'staff')`;
+          const roleClause = isSupervisor(admin)
+            ? '1=1'
+            : admin.role === 'mod'
+              ? `a.target_role IN ('all', 'mod')`
+              : `a.target_role IN ('all', 'staff')`;
           const [unreadRows] = await conn.query(
             `SELECT COUNT(*) AS cnt
              FROM \`panel_announcements\` a
@@ -1426,7 +1456,7 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
               return {
                 id: row.id,
                 username: row.username,
-                role: row.role === 'senior' ? 'senior' : 'staff',
+                role: normalizeStaffRole(row.role),
                 active: Number(row.active) === 1,
                 createdAt: Number(row.created_at),
                 lastLoginAt: row.last_login_at ? Number(row.last_login_at) : null,
@@ -1442,7 +1472,7 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
               return {
                 id: row.id,
                 label: row.label,
-                targetRole: row.target_role === 'senior' ? 'senior' : 'staff',
+                targetRole: normalizeStaffRole(row.target_role),
                 createdBy: row.created_by,
                 createdAt: Number(row.created_at),
                 expiresAt: Number(row.expires_at),
@@ -1471,7 +1501,7 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
     }
     const body = await readJsonBody(request);
     const label = typeof body?.label === 'string' ? body.label.trim().slice(0, 64) : '';
-    const targetRole: 'senior' | 'staff' = body?.targetRole === 'senior' ? 'senior' : 'staff';
+    const targetRole: StaffRole = normalizeStaffRole(body?.targetRole);
     const rawHours = Number(body?.expiresInHours);
     const expiresInHours =
       Number.isFinite(rawHours) && rawHours >= 1 ? Math.min(Math.floor(rawHours), 720) : 72;
@@ -1487,8 +1517,7 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
           const tokenHash = hashToken(rawToken);
           const now = Date.now();
           const expiresAt = now + expiresInHours * 3600 * 1000;
-          const inviteLabel =
-            label || (targetRole === 'senior' ? 'Alto rango' : 'Invitación de staff');
+          const inviteLabel = label || `Invitación de ${roleLabelEs(targetRole)}`;
 
           const [result] = await conn.query(
             `INSERT INTO \`panel_invites\` (token_hash, label, target_role, created_by, created_at, expires_at, max_uses, uses_count, revoked)
@@ -1503,9 +1532,9 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
             category: 'team',
             targetName: inviteLabel,
             targetId: inviteId,
-            summary: `Creó enlace de invitación para ${targetRole === 'senior' ? 'Encargado' : 'Staff'} (${maxUses} uso${maxUses === 1 ? '' : 's'})`,
+            summary: `Creó enlace de invitación para ${roleLabelEs(targetRole)} (${maxUses} uso${maxUses === 1 ? '' : 's'})`,
             details: {
-              rango: targetRole === 'senior' ? 'Encargado' : 'Staff',
+              rango: roleLabelEs(targetRole),
               expiraHoras: expiresInHours,
               usosMaximos: maxUses,
             },
@@ -1574,9 +1603,13 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
       sets.push('active = ?');
       params.push(body.active ? 1 : 0);
     }
-    if (body?.role === 'senior' || body?.role === 'staff') {
+    const requestedRole =
+      body?.role === 'senior' || body?.role === 'mod' || body?.role === 'staff'
+        ? (body.role as StaffRole)
+        : null;
+    if (requestedRole) {
       sets.push('role = ?');
-      params.push(body.role);
+      params.push(requestedRole);
     }
     if (sets.length === 0) {
       return jsonResponse({ error: 'No hay cambios válidos para aplicar.' }, 400);
@@ -1598,12 +1631,13 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
             ...params,
             id,
           ]);
+          const prevRole = normalizeStaffRole(prevUser.role);
           const changes: string[] = [];
           if (typeof body?.active === 'boolean' && (body.active ? 1 : 0) !== Number(prevUser.active)) {
             changes.push(body.active ? 'reactivó la cuenta' : 'suspendió la cuenta');
           }
-          if ((body?.role === 'senior' || body?.role === 'staff') && body.role !== prevUser.role) {
-            changes.push(`cambió el rango a ${body.role === 'senior' ? 'Encargado' : 'Staff'}`);
+          if (requestedRole && requestedRole !== prevRole) {
+            changes.push(`cambió el rango a ${roleLabelEs(requestedRole)}`);
           }
           await logAuditEvent(conn, {
             actorUsername: admin.sub,
@@ -1617,15 +1651,8 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
                 ? `Actualizó a ${prevUser.username}: ${changes.join(' y ')}`
                 : `Actualizó la cuenta de ${prevUser.username}`,
             details: {
-              rangoAnterior: prevUser.role === 'senior' ? 'Encargado' : 'Staff',
-              rangoNuevo:
-                body?.role === 'senior'
-                  ? 'Encargado'
-                  : body?.role === 'staff'
-                    ? 'Staff'
-                    : prevUser.role === 'senior'
-                      ? 'Encargado'
-                      : 'Staff',
+              rangoAnterior: roleLabelEs(prevRole),
+              rangoNuevo: roleLabelEs(requestedRole || prevRole),
               estadoNuevo:
                 typeof body?.active === 'boolean'
                   ? body.active
@@ -1671,8 +1698,8 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
             category: 'team',
             targetName: prevUser.username,
             targetId: id,
-            summary: `Eliminó la cuenta de ${prevUser.username} (${prevUser.role === 'senior' ? 'Encargado' : 'Staff'})`,
-            details: { rango: prevUser.role === 'senior' ? 'Encargado' : 'Staff' },
+            summary: `Eliminó la cuenta de ${prevUser.username} (${roleLabelEs(normalizeStaffRole(prevUser.role))})`,
+            details: { rango: roleLabelEs(normalizeStaffRole(prevUser.role)) },
           });
         }
       });
@@ -1718,7 +1745,7 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
             targetId: id,
             summary: `Revocó al instante todas las sesiones activas de ${userRow.username}`,
             details: {
-              rango: userRow.role === 'senior' ? 'Encargado' : 'Staff',
+              rango: roleLabelEs(normalizeStaffRole(userRow.role)),
             },
           });
           await sendDiscordAlert(env, {
@@ -1991,6 +2018,16 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
       return jsonResponse({ error: 'Tipo de sanción no válido.' }, 400);
     }
 
+    if (!isSupervisor(admin) && isModRestrictedBan(rawKind, durationMs)) {
+      return jsonResponse(
+        {
+          error:
+            'Los moderadores pueden aplicar mutes, advertencias, expulsiones y baneos temporales de hasta 30 días. Los baneos permanentes o mayores requieren Encargado o Dueño.',
+        },
+        403
+      );
+    }
+
     const now = Date.now();
     const endMs = isInstantKick ? now : durationMs === -1 ? -1 : now + durationMs;
     const reasonValue = rawReason || 'none';
@@ -2096,9 +2133,9 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
   // Edit or remove punishment (owner & senior)
   const punishmentMatch = pathname.match(/^\/api\/punishments\/(\d+)$/);
   if (punishmentMatch && method === 'PATCH') {
-    if (!isModerator(admin)) {
+    if (!isSupervisor(admin)) {
       return jsonResponse(
-        { error: 'Solo el dueño o los rangos superiores pueden aplicar o quitar sanciones.' },
+        { error: 'Solo los encargados o el dueño pueden editar sanciones existentes.' },
         403
       );
     }
@@ -2211,9 +2248,9 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
   }
 
   if (punishmentMatch && method === 'DELETE') {
-    if (!isModerator(admin)) {
+    if (!isSupervisor(admin)) {
       return jsonResponse(
-        { error: 'Solo el dueño o los rangos superiores pueden aplicar o quitar sanciones.' },
+        { error: 'Solo los encargados o el dueño pueden retirar o desbanear sanciones.' },
         403
       );
     }
@@ -2331,9 +2368,9 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
 
   // Owner & senior (Encargado): Staff Ranking & Punishment Metrics
   if (pathname === '/api/metrics' && method === 'GET') {
-    if (!isModerator(admin)) {
+    if (!isSupervisor(admin)) {
       return jsonResponse(
-        { error: 'Solo el dueño o los rangos superiores pueden ver las métricas.' },
+        { error: 'Solo los encargados o el dueño pueden ver las métricas.' },
         403
       );
     }
@@ -2612,10 +2649,13 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
     }
   }
 
-  // Owner-only Audit Log query
+  // Supervisor (owner & senior) read-only Audit Log query
   if (pathname === '/api/audit-logs' && method === 'GET') {
-    if (!isOwner(admin)) {
-      return jsonResponse({ error: 'Solo el dueño principal puede realizar esta acción.' }, 403);
+    if (!isSupervisor(admin)) {
+      return jsonResponse(
+        { error: 'Solo los encargados o el dueño pueden consultar la auditoría.' },
+        403
+      );
     }
     if (!hasDbConfig(env)) {
       return jsonResponse({
@@ -2652,7 +2692,7 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
       clauses.push('category = ?');
       params.push(rawCategory);
     }
-    if (rawRole === 'owner' || rawRole === 'senior' || rawRole === 'staff') {
+    if (rawRole === 'owner' || rawRole === 'senior' || rawRole === 'mod' || rawRole === 'staff') {
       clauses.push('actor_role = ?');
       params.push(rawRole);
     }
@@ -2717,12 +2757,7 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
                 id: row.id,
                 createdAt: Number(row.created_at),
                 actorUsername: row.actor_username,
-                actorRole:
-                  row.actor_role === 'owner'
-                    ? 'owner'
-                    : row.actor_role === 'senior'
-                      ? 'senior'
-                      : 'staff',
+                actorRole: normalizeUserRole(row.actor_role),
                 action: row.action,
                 category: row.category,
                 targetName: row.target_name,
@@ -2778,12 +2813,11 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
       return jsonResponse({ configured: false, connected: false, items: [], unreadCount: 0 });
     }
     const accountKey = getAccountKey(admin.sub, admin.src, admin.uid);
-    const roleClause =
-      admin.role === 'owner'
-        ? '1=1'
-        : admin.role === 'senior'
-          ? `a.target_role IN ('all', 'senior')`
-          : `a.target_role IN ('all', 'staff')`;
+    const roleClause = isSupervisor(admin)
+      ? '1=1'
+      : admin.role === 'mod'
+        ? `a.target_role IN ('all', 'mod')`
+        : `a.target_role IN ('all', 'staff')`;
     try {
       return (
         (await withDb(env, async (conn) => {
@@ -2808,16 +2842,13 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
             id: Number(row.id),
             createdAt: Number(row.created_at),
             authorUsername: String(row.author_username || ''),
-            authorRole:
-              row.author_role === 'owner'
-                ? 'owner'
-                : row.author_role === 'senior'
-                  ? 'senior'
-                  : 'staff',
+            authorRole: normalizeUserRole(row.author_role),
             title: String(row.title || ''),
             message: String(row.message || ''),
             targetRole:
-              row.target_role === 'senior' || row.target_role === 'staff'
+              row.target_role === 'senior' ||
+              row.target_role === 'mod' ||
+              row.target_role === 'staff'
                 ? row.target_role
                 : 'all',
             priority:
@@ -2826,7 +2857,7 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
                 : 'normal',
             pinned: Boolean(Number(row.pinned || 0)),
             isRead: Boolean(Number(row.is_read || 0)),
-            readCount: isModerator(admin) ? Number(row.read_count || 0) : undefined,
+            readCount: isSupervisor(admin) ? Number(row.read_count || 0) : undefined,
           }));
           const unreadCount = items.reduce((acc, item) => acc + (item.isRead ? 0 : 1), 0);
           return jsonResponse({
@@ -2846,7 +2877,7 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
   }
 
   if (pathname === '/api/announcements' && method === 'POST') {
-    if (!isModerator(admin)) {
+    if (!isSupervisor(admin)) {
       return jsonResponse({ error: 'Solo el dueño o los encargados pueden publicar anuncios.' }, 403);
     }
     if (!hasDbConfig(env)) {
@@ -2856,7 +2887,9 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
     const title = typeof body?.title === 'string' ? body.title.trim().slice(0, 120) : '';
     const message = typeof body?.message === 'string' ? body.message.trim().slice(0, 2000) : '';
     const targetRole =
-      body?.targetRole === 'senior' || body?.targetRole === 'staff' ? body.targetRole : 'all';
+      body?.targetRole === 'senior' || body?.targetRole === 'mod' || body?.targetRole === 'staff'
+        ? body.targetRole
+        : 'all';
     const priority =
       body?.priority === 'urgent' || body?.priority === 'important' ? body.priority : 'normal';
     const pinned = Boolean(body?.pinned);
@@ -2883,7 +2916,13 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
           [newId, accountKey, now]
         );
         const targetLabel =
-          targetRole === 'senior' ? 'Encargados' : targetRole === 'staff' ? 'Staff' : 'Todo el equipo';
+          targetRole === 'senior'
+            ? 'Encargados'
+            : targetRole === 'mod'
+              ? 'Moderadores'
+              : targetRole === 'staff'
+                ? 'Staff'
+                : 'Todo el equipo';
         await logAuditEvent(conn, {
           actorUsername: admin.sub,
           actorRole: admin.role,
@@ -2904,7 +2943,14 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
           { name: 'Publicado por', value: admin.sub, inline: true },
           {
             name: 'Dirigido a',
-            value: targetRole === 'senior' ? 'Encargados' : targetRole === 'staff' ? 'Staff' : 'Todos',
+            value:
+              targetRole === 'senior'
+                ? 'Encargados'
+                : targetRole === 'mod'
+                  ? 'Moderadores'
+                  : targetRole === 'staff'
+                    ? 'Staff'
+                    : 'Todos',
             inline: true,
           },
         ],
@@ -2918,12 +2964,11 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
   if (pathname === '/api/announcements/read-all' && method === 'POST') {
     if (!hasDbConfig(env)) return jsonResponse({ ok: true });
     const accountKey = getAccountKey(admin.sub, admin.src, admin.uid);
-    const roleClause =
-      admin.role === 'owner'
-        ? '1=1'
-        : admin.role === 'senior'
-          ? `target_role IN ('all', 'senior')`
-          : `target_role IN ('all', 'staff')`;
+    const roleClause = isSupervisor(admin)
+      ? '1=1'
+      : admin.role === 'mod'
+        ? `target_role IN ('all', 'mod')`
+        : `target_role IN ('all', 'staff')`;
     try {
       await withDb(env, async (conn) => {
         await ensureTables(conn);
@@ -2962,8 +3007,8 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
 
   const annDeleteMatch = pathname.match(/^\/api\/announcements\/(\d+)$/);
   if (annDeleteMatch && method === 'DELETE') {
-    if (!isModerator(admin)) {
-      return jsonResponse({ error: 'No tienes permiso para eliminar anuncios.' }, 403);
+    if (!isSupervisor(admin)) {
+      return jsonResponse({ error: 'Solo el dueño o los encargados pueden eliminar anuncios.' }, 403);
     }
     const id = Number(annDeleteMatch[1]);
     if (!Number.isInteger(id) || id <= 0) return jsonResponse({ error: 'ID inválido.' }, 400);
@@ -3050,12 +3095,7 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
               id: Number(r.id),
               createdAt: Number(r.created_at),
               requesterUsername: String(r.requester_username || ''),
-              requesterRole:
-                r.requester_role === 'owner'
-                  ? 'owner'
-                  : r.requester_role === 'senior'
-                    ? 'senior'
-                    : 'staff',
+              requesterRole: normalizeUserRole(r.requester_role),
               targetName: String(r.target_name || ''),
               kind: String(r.kind || 'ban') as 'ban' | 'mute' | 'warning' | 'kick',
               durationMs: Number(r.duration_ms),
@@ -3064,11 +3104,11 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
               status: String(r.status || 'pending') as 'pending' | 'approved' | 'rejected',
               reviewedBy: r.reviewed_by ? String(r.reviewed_by) : null,
               reviewedRole:
-                r.reviewed_role === 'owner'
-                  ? 'owner'
-                  : r.reviewed_role === 'senior'
-                    ? 'senior'
-                    : null,
+                r.reviewed_role === 'owner' ||
+                r.reviewed_role === 'senior' ||
+                r.reviewed_role === 'mod'
+                  ? r.reviewed_role
+                  : null,
               reviewedAt: r.reviewed_at ? Number(r.reviewed_at) : null,
               reviewNote: r.review_note ? String(r.review_note) : null,
               appliedPunishmentId: r.applied_punishment_id ? String(r.applied_punishment_id) : null,
@@ -3207,6 +3247,20 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
           const cleanReason = String(reqRow.reason || 'Sin motivo');
           const reasonValue = cleanReason === 'Sin motivo' ? 'none' : cleanReason;
           const requesterUsername = String(reqRow.requester_username || admin.sub);
+
+          if (
+            decision === 'approve' &&
+            !isSupervisor(admin) &&
+            isModRestrictedBan(rawKind, durationMs)
+          ) {
+            return jsonResponse(
+              {
+                error:
+                  'Los moderadores no pueden aprobar baneos permanentes ni mayores a 30 días. Derívalo a un Encargado o Dueño.',
+              },
+              403
+            );
+          }
 
           if (decision === 'reject') {
             const [upd] = await conn.query(
