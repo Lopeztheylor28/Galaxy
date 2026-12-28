@@ -21,6 +21,45 @@
     color: #F1EFFA;
     font-family: var(--font-sans);
     letter-spacing: 0.008em;
+    color-scheme: dark;
+  }
+
+  @supports not selector(::-webkit-scrollbar) {
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: rgba(168, 85, 247, 0.55) transparent;
+    }
+  }
+
+  *::-webkit-scrollbar {
+    width: 7px;
+    height: 7px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background: linear-gradient(180deg, rgba(168, 85, 247, 0.52), rgba(56, 189, 248, 0.42));
+    border-radius: 9999px;
+    border: 1px solid transparent;
+    background-clip: padding-box;
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background: linear-gradient(180deg, rgba(168, 85, 247, 0.85), rgba(56, 189, 248, 0.72));
+    background-clip: padding-box;
+  }
+
+  *::-webkit-scrollbar-button {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+
+  *::-webkit-scrollbar-corner {
+    background: transparent;
   }
 
   h1, h2, h3, h4 {
@@ -52,3 +91,4 @@
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
+

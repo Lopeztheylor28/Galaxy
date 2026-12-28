@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react';
 import { LoginScreen, type AuthSession } from './components/LoginScreen';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { SanctionsPanel } from './components/SanctionsPanel';
 
 export default function App() {
@@ -33,20 +34,21 @@ export default function App() {
     }
   }, [session?.token]);
 
-  if (!session) {
-    return (
-      <LoginScreen
-        initialNotice={notice}
-        onAuthenticated={handleAuthenticated}
-      />
-    );
-  }
-
   return (
-    <SanctionsPanel
-      session={session}
-      onUnauthorized={handleUnauthorized}
-      onLogout={handleLogout}
-    />
+    <>
+      {!session ? (
+        <LoginScreen
+          initialNotice={notice}
+          onAuthenticated={handleAuthenticated}
+        />
+      ) : (
+        <SanctionsPanel
+          session={session}
+          onUnauthorized={handleUnauthorized}
+          onLogout={handleLogout}
+        />
+      )}
+      <OfflineIndicator />
+    </>
   );
 }

@@ -60,6 +60,7 @@ interface StaffUserRow {
   session_version?: number;
   last_ip?: string | null;
   last_country?: string | null;
+  last_seen_at?: number | null;
 }
 
 interface InviteRow {
@@ -453,6 +454,10 @@ async function ensureTables(conn: Connection): Promise<void> {
     {
       name: 'last_country',
       sql: `ALTER TABLE \`panel_users\` ADD COLUMN \`last_country\` VARCHAR(8) NULL`,
+    },
+    {
+      name: 'last_seen_at',
+      sql: `ALTER TABLE \`panel_users\` ADD COLUMN \`last_seen_at\` BIGINT NULL`,
     },
   ]) {
     try {
@@ -1046,9 +1051,10 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
           );
 
           const resolvedRole: 'senior' | 'staff' = staff.role === 'senior' ? 'senior' : 'staff';
+          const nowLoginMs = Date.now();
           await conn.query(
-            `UPDATE \`panel_users\` SET last_login_at = ?, last_ip = ?, last_country = ? WHERE id = ?`,
-            [Date.now(), currentMaskedIp, currentCountry, staff.id]
+            `UPDATE \`panel_users\` SET last_login_at = ?, last_seen_at = ?, last_ip = ?, last_country = ? WHERE id = ?`,
+            [nowLoginMs, nowLoginMs, currentMaskedIp, currentCountry, staff.id]
           );
 
           if (countryChanged || ipPrefixChanged) {
@@ -1129,6 +1135,24 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
     return jsonResponse({ username: admin.sub, role: admin.role, source: admin.src });
   }
 
+  if (pathname === '/api/auth/heartbeat' && method === 'POST') {
+    const now = Date.now();
+    if (admin.src === 'db' && typeof admin.uid === 'number' && hasDbConfig(env)) {
+      try {
+        await withDb(env, async (conn) => {
+          await ensureTables(conn);
+          await conn.query(
+            `UPDATE \`panel_users\` SET last_seen_at = ? WHERE id = ?`,
+            [now, admin.uid]
+          );
+        });
+      } catch {
+        // Non-blocking presence update
+      }
+    }
+    return jsonResponse({ ok: true, serverTime: now });
+  }
+
   if (pathname === '/api/auth/logout' && method === 'POST') {
     if (hasDbConfig(env)) {
       try {
@@ -1142,6 +1166,12 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
             `INSERT IGNORE INTO \`panel_revoked_tokens\` (jti, expires_at) VALUES (?, ?)`,
             [admin.jti, admin.exp]
           );
+          if (admin.src === 'db' && typeof admin.uid === 'number') {
+            await conn.query(
+              `UPDATE \`panel_users\` SET last_seen_at = 0 WHERE id = ?`,
+              [admin.uid]
+            );
+          }
         });
       } catch {
         // Best-effort revocation
@@ -1215,16 +1245,21 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
         (await withDb(env, async (conn) => {
           await ensureTables(conn);
           const [userRows] = await conn.query(
-            `SELECT id, username, role, active, created_at, last_login_at, session_version, last_ip, last_country
+            `SELECT id, username, role, active, created_at, last_login_at, last_seen_at, session_version, last_ip, last_country
              FROM \`panel_users\` ORDER BY created_at DESC`
           );
           const [inviteRows] = await conn.query(
             `SELECT id, label, target_role, created_by, created_at, expires_at, max_uses, uses_count, revoked
              FROM \`panel_invites\` ORDER BY created_at DESC LIMIT 50`
           );
+          const nowPresenceMs = Date.now();
           return jsonResponse({
             users: (Array.isArray(userRows) ? userRows : []).map((u) => {
               const row = u as StaffUserRow;
+              const lastSeenAt = row.last_seen_at ? Number(row.last_seen_at) : null;
+              const online = Boolean(
+                Number(row.active) === 1 && lastSeenAt && lastSeenAt > 0 && nowPresenceMs - lastSeenAt < 120_000
+              );
               return {
                 id: row.id,
                 username: row.username,
@@ -1232,6 +1267,8 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
                 active: Number(row.active) === 1,
                 createdAt: Number(row.created_at),
                 lastLoginAt: row.last_login_at ? Number(row.last_login_at) : null,
+                lastSeenAt: lastSeenAt && lastSeenAt > 0 ? lastSeenAt : null,
+                online,
                 lastIp: row.last_ip || null,
                 lastCountry: row.last_country || null,
                 sessionVersion: Number(row.session_version || 1),

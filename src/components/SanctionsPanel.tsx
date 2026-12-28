@@ -31,11 +31,13 @@ import {
   type PunishmentStatusFilter,
   type PunishmentTypeFilter,
 } from '../utils/punishments';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import type { AuthSession } from './LoginScreen';
 import { AuditLogTab } from './AuditLogTab';
 import { MetricsTab } from './MetricsTab';
 import { PlayerProfileModal } from './PlayerProfileModal';
 import { CreatePunishmentModal, PunishmentDetailModal } from './PunishmentModals';
+import { PWAInstallButton } from './PWAInstallButton';
 import { TeamTab } from './TeamTab';
 
 type PanelTab = 'sanciones' | 'metricas' | 'auditoria' | 'equipo' | 'conexion' | 'cuenta';
@@ -104,6 +106,7 @@ function TypeIcon({ punishmentType }: { punishmentType: string }) {
 }
 
 export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsPanelProps) {
+  const isOnline = useOnlineStatus();
   const isOwner = session.role === 'owner';
   const canModerate = session.role === 'owner' || session.role === 'senior';
   const roleLabel =
@@ -166,6 +169,28 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
           { id: 'sanciones', label: 'Sanciones' },
           { id: 'cuenta', label: 'Cuenta' },
         ];
+
+  useEffect(() => {
+    const sendHeartbeat = () => {
+      if (document.visibilityState !== 'visible') return;
+      void fetch('/api/auth/heartbeat', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${session.token}` },
+      }).catch(() => {
+        // Ignore transient network errors during heartbeat
+      });
+    };
+    sendHeartbeat();
+    const timer = window.setInterval(sendHeartbeat, 45_000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') sendHeartbeat();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [session.token]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -405,10 +430,26 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
               ))}
             </nav>
 
-            <div className="flex items-center gap-3 shrink-0">
-              <span className="hidden lg:inline text-xs text-slate-400 whitespace-nowrap">
-                <span className="font-mono text-white">{session.username}</span> · {roleLabel}
+            <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+              <span
+                title={isOnline ? 'Tu sesión está en línea' : 'Sin conexión a internet'}
+                className="inline-flex items-center gap-2 text-xs text-slate-400 whitespace-nowrap"
+              >
+                <span className="relative flex h-2.5 w-2.5 shrink-0" aria-hidden="true">
+                  {isOnline && (
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                  )}
+                  <span
+                    className={`relative inline-flex h-2.5 w-2.5 rounded-full ${
+                      isOnline ? 'bg-emerald-400' : 'bg-red-500'
+                    }`}
+                  />
+                </span>
+                <span className="hidden lg:inline">
+                  <span className="font-mono text-white">{session.username}</span> · {roleLabel}
+                </span>
               </span>
+              <PWAInstallButton compact />
               <button
                 type="button"
                 onClick={onLogout}
@@ -884,9 +925,25 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
               <h1 className="font-display text-2xl sm:text-3xl font-bold text-white">
                 Mi cuenta
               </h1>
-              <p className="text-sm text-slate-400 mt-1">
-                Sesión activa como <span className="font-mono text-white">{session.username}</span> ·{' '}
-                {roleLabel}.
+              <p className="text-sm text-slate-400 mt-1 flex flex-wrap items-center gap-2">
+                <span className="relative flex h-2.5 w-2.5 shrink-0" aria-hidden="true">
+                  {isOnline && (
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                  )}
+                  <span
+                    className={`relative inline-flex h-2.5 w-2.5 rounded-full ${
+                      isOnline ? 'bg-emerald-400' : 'bg-red-500'
+                    }`}
+                  />
+                </span>
+                <span className={isOnline ? 'text-emerald-300 font-medium' : 'text-red-300 font-medium'}>
+                  {isOnline ? 'En línea' : 'Sin conexión'}
+                </span>
+                <span aria-hidden="true" className="text-slate-600">·</span>
+                <span>
+                  Sesión activa como <span className="font-mono text-white">{session.username}</span> ·{' '}
+                  {roleLabel}.
+                </span>
               </p>
             </div>
 

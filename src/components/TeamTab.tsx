@@ -9,9 +9,23 @@ interface StaffUser {
   active: boolean;
   createdAt: number;
   lastLoginAt: number | null;
+  lastSeenAt?: number | null;
+  online?: boolean;
   sessionVersion?: number;
   lastIp?: string | null;
   lastCountry?: string | null;
+}
+
+function formatLastSeen(ts: number | null | undefined): string {
+  if (!ts || ts <= 0) return 'Desconectado';
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return 'hace un momento';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `hace ${diffMin} min`;
+  const diffHours = Math.floor(diffMin / 60);
+  if (diffHours < 48) return `hace ${diffHours} h`;
+  const diffDays = Math.floor(diffHours / 24);
+  return `hace ${diffDays} d`;
 }
 
 interface InviteItem {
@@ -82,8 +96,24 @@ export function TeamTab({ token, onUnauthorized }: TeamTabProps) {
       }
     };
     void loadTeam();
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      void fetch('/api/team', {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data: { users?: StaffUser[]; invites?: InviteItem[] } | null) => {
+          if (cancelled || !data) return;
+          if (Array.isArray(data.users)) setUsers(data.users);
+          if (Array.isArray(data.invites)) setInvites(data.invites);
+        })
+        .catch(() => {
+          // Ignore background polling error
+        });
+    }, 45_000);
     return () => {
       cancelled = true;
+      window.clearInterval(timer);
     };
   }, [token, onUnauthorized, refreshTick]);
 
@@ -413,10 +443,25 @@ export function TeamTab({ token, onUnauthorized }: TeamTabProps) {
       </form>
 
       <div className="bg-[#0F0B1F] border border-violet-200/[0.1] rounded-lg overflow-hidden">
-        <div className="px-6 py-4 border-b border-violet-200/[0.08]">
+        <div className="px-6 py-4 border-b border-violet-200/[0.08] flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-display text-lg font-semibold text-white">
             Staff registrado ({users.length})
           </h2>
+          {users.length > 0 && (
+            <span className="inline-flex items-center gap-2 text-xs text-slate-300 tabular-nums">
+              <span className="relative flex h-2 w-2 shrink-0" aria-hidden="true">
+                {users.some((u) => u.online) && (
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                )}
+                <span
+                  className={`relative inline-flex h-2 w-2 rounded-full ${
+                    users.some((u) => u.online) ? 'bg-emerald-400' : 'bg-red-500'
+                  }`}
+                />
+              </span>
+              {users.filter((u) => u.online).length} en línea ahora
+            </span>
+          )}
         </div>
 
         {loading ? (
@@ -444,7 +489,35 @@ export function TeamTab({ token, onUnauthorized }: TeamTabProps) {
                 {users.map((user) => (
                   <tr key={user.id} className="hover:bg-white/[0.02]">
                     <td className="py-3.5 px-6 font-medium text-white whitespace-nowrap">
-                      {user.username}
+                      <div className="flex items-center gap-2.5">
+                        <span
+                          className="relative flex h-2.5 w-2.5 shrink-0"
+                          title={user.online ? 'En línea ahora' : `Desconectado (${formatLastSeen(user.lastSeenAt || user.lastLoginAt)})`}
+                        >
+                          {user.online && (
+                            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                          )}
+                          <span
+                            className={`relative inline-flex h-2.5 w-2.5 rounded-full ${
+                              user.online ? 'bg-emerald-400' : 'bg-red-500/85'
+                            }`}
+                          />
+                        </span>
+                        <div className="flex flex-col leading-tight">
+                          <span>{user.username}</span>
+                          <span
+                            className={`text-[11px] font-normal ${
+                              user.online ? 'text-emerald-300' : 'text-slate-500'
+                            }`}
+                          >
+                            {user.online
+                              ? 'En línea'
+                              : user.lastSeenAt || user.lastLoginAt
+                                ? `Desconectado · ${formatLastSeen(user.lastSeenAt || user.lastLoginAt)}`
+                                : 'Desconectado'}
+                          </span>
+                        </div>
+                      </div>
                     </td>
                     <td className="py-3.5 px-4 whitespace-nowrap">
                       <select

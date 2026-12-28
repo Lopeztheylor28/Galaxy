@@ -65,6 +65,7 @@ interface StaffUserRow {
   session_version?: number;
   last_ip?: string | null;
   last_country?: string | null;
+  last_seen_at?: number | null;
 }
 
 interface InviteRow {
@@ -467,6 +468,10 @@ async function ensureStaffTables(db: mysql.Pool): Promise<void> {
     const [countryRows] = await db.query(`SHOW COLUMNS FROM \`panel_users\` LIKE 'last_country'`);
     if (Array.isArray(countryRows) && countryRows.length === 0) {
       await db.query(`ALTER TABLE \`panel_users\` ADD COLUMN \`last_country\` VARCHAR(8) NULL`);
+    }
+    const [seenRows] = await db.query(`SHOW COLUMNS FROM \`panel_users\` LIKE 'last_seen_at'`);
+    if (Array.isArray(seenRows) && seenRows.length === 0) {
+      await db.query(`ALTER TABLE \`panel_users\` ADD COLUMN \`last_seen_at\` BIGINT NULL`);
     }
   } catch {
     // Ignore if ALTER is unavailable
@@ -1091,9 +1096,10 @@ async function startServer() {
             prevIp && maskedCurrentIp !== 'desconocida' && getIpPrefix(prevIp) !== getIpPrefix(maskedCurrentIp)
           );
 
+          const nowLoginMs = Date.now();
           await db.query(
-            `UPDATE \`panel_users\` SET last_login_at = ?, last_ip = ?, last_country = ? WHERE id = ?`,
-            [Date.now(), maskedCurrentIp, currentCountry, staff.id]
+            `UPDATE \`panel_users\` SET last_login_at = ?, last_seen_at = ?, last_ip = ?, last_country = ? WHERE id = ?`,
+            [nowLoginMs, nowLoginMs, maskedCurrentIp, currentCountry, staff.id]
           );
 
           if (changedCountry || changedNetwork) {
@@ -1173,9 +1179,41 @@ async function startServer() {
     });
   });
 
-  app.post('/api/auth/logout', requireAuth, (req: AuthedRequest, res) => {
+  app.post('/api/auth/heartbeat', requireAuth, async (req: AuthedRequest, res) => {
+    const now = Date.now();
+    if (req.admin?.src === 'db' && typeof req.admin.uid === 'number') {
+      const db = getPool();
+      if (db) {
+        try {
+          await ensureStaffTables(db);
+          await db.query(`UPDATE \`panel_users\` SET last_seen_at = ? WHERE id = ?`, [
+            now,
+            req.admin.uid,
+          ]);
+        } catch {
+          // Non-blocking presence update
+        }
+      }
+    }
+    res.json({ ok: true, serverTime: now });
+  });
+
+  app.post('/api/auth/logout', requireAuth, async (req: AuthedRequest, res) => {
     if (req.admin) {
       revokedTokens.set(req.admin.jti, req.admin.exp);
+      if (req.admin.src === 'db' && typeof req.admin.uid === 'number') {
+        const db = getPool();
+        if (db) {
+          try {
+            await ensureStaffTables(db);
+            await db.query(`UPDATE \`panel_users\` SET last_seen_at = 0 WHERE id = ?`, [
+              req.admin.uid,
+            ]);
+          } catch {
+            // Non-blocking logout reset
+          }
+        }
+      }
     }
     res.json({ ok: true });
   });
@@ -1265,7 +1303,7 @@ async function startServer() {
     try {
       await ensureStaffTables(db);
       const [userRows] = await db.query(
-        `SELECT id, username, role, active, created_at, last_login_at, session_version, last_ip, last_country
+        `SELECT id, username, role, active, created_at, last_login_at, last_seen_at, session_version, last_ip, last_country
          FROM \`panel_users\`
          ORDER BY created_at DESC`
       );
@@ -1276,9 +1314,14 @@ async function startServer() {
          LIMIT 50`
       );
 
+      const nowPresenceMs = Date.now();
       res.json({
         users: (Array.isArray(userRows) ? userRows : []).map((u) => {
           const row = u as StaffUserRow;
+          const lastSeenAt = row.last_seen_at ? Number(row.last_seen_at) : null;
+          const online = Boolean(
+            Number(row.active) === 1 && lastSeenAt && lastSeenAt > 0 && nowPresenceMs - lastSeenAt < 120_000
+          );
           return {
             id: row.id,
             username: row.username,
@@ -1286,6 +1329,8 @@ async function startServer() {
             active: Number(row.active) === 1,
             createdAt: Number(row.created_at),
             lastLoginAt: row.last_login_at ? Number(row.last_login_at) : null,
+            lastSeenAt: lastSeenAt && lastSeenAt > 0 ? lastSeenAt : null,
+            online,
             sessionVersion: Number(row.session_version || 1),
             lastIp: row.last_ip || null,
             lastCountry: row.last_country || null,

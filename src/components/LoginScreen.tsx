@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Eye, EyeOff, Loader2, Lock, UserPlus } from 'lucide-react';
 import { MediaImage } from './MediaImage';
+import { PWAInstallButton } from './PWAInstallButton';
 
 export interface AuthSession {
   token: string;
@@ -422,7 +423,11 @@ export function LoginScreen({ initialNotice = '', onAuthenticated }: LoginScreen
             )}
           </div>
 
-          <p className="text-xs text-slate-500 text-center mt-6">
+          <div className="mt-5 flex justify-center">
+            <PWAInstallButton />
+          </div>
+
+          <p className="text-xs text-slate-500 text-center mt-5">
             Galaxy Network · Esta página no aparece en buscadores.
           </p>
         </div>
