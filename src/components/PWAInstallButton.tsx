@@ -7,7 +7,7 @@ interface PWAInstallButtonProps {
 }
 
 export function PWAInstallButton({ compact = false }: PWAInstallButtonProps) {
-  const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
+  const { isInstallable, isInstalled, isIOS, isMobile, install } = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
 
   useEffect(() => {
@@ -19,9 +19,14 @@ export function PWAInstallButton({ compact = false }: PWAInstallButtonProps) {
     return () => window.removeEventListener('keydown', onKey);
   }, [showIOSGuide]);
 
-  if (isInstalled) {
+  // Only show on mobile devices when not already installed as a standalone app
+  if (isInstalled || !isMobile) {
     return null;
   }
+
+  const buttonClasses = `inline-flex items-center gap-1.5 font-semibold rounded-md bg-gradient-to-r from-[#9333EA] to-[#0284C7] text-white hover:from-[#A855F7] hover:to-[#0EA5E9] shadow-[0_8px_22px_rgba(147,51,234,0.35)] transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+    compact ? 'px-3 py-2 text-xs min-h-[38px]' : 'px-4 py-2.5 text-sm min-h-[42px]'
+  }`;
 
   if (isInstallable) {
     return (
@@ -29,11 +34,9 @@ export function PWAInstallButton({ compact = false }: PWAInstallButtonProps) {
         type="button"
         onClick={() => void install()}
         title="Instalar Galaxy Network como aplicación"
-        className={`inline-flex items-center gap-1.5 font-medium rounded-md border border-[#38BDF8]/35 bg-[#0F0B1F] text-[#7DD3FC] hover:bg-[#1B1433] hover:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-          compact ? 'px-2.5 py-2 text-xs min-h-[38px]' : 'px-3.5 py-2 text-xs sm:text-sm min-h-[40px]'
-        }`}
+        className={buttonClasses}
       >
-        <Download className="w-3.5 h-3.5" aria-hidden="true" />
+        <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
         <span className={compact ? 'hidden sm:inline' : ''}>Instalar app</span>
       </button>
     );
@@ -46,11 +49,9 @@ export function PWAInstallButton({ compact = false }: PWAInstallButtonProps) {
           type="button"
           onClick={() => setShowIOSGuide(true)}
           title="Agregar a pantalla de inicio en iPhone o iPad"
-          className={`inline-flex items-center gap-1.5 font-medium rounded-md border border-[#38BDF8]/35 bg-[#0F0B1F] text-[#7DD3FC] hover:bg-[#1B1433] hover:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-            compact ? 'px-2.5 py-2 text-xs min-h-[38px]' : 'px-3.5 py-2 text-xs sm:text-sm min-h-[40px]'
-          }`}
+          className={buttonClasses}
         >
-          <Share className="w-3.5 h-3.5" aria-hidden="true" />
+          <Share className="w-4 h-4 shrink-0" aria-hidden="true" />
           <span className={compact ? 'hidden sm:inline' : ''}>Instalar app</span>
         </button>
 

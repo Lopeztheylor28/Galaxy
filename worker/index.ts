@@ -498,7 +498,23 @@ async function ensureTables(conn: Connection): Promise<void> {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
 
+  await conn.query(`
+    CREATE TABLE IF NOT EXISTS \`panel_active_sessions\` (
+      \`account_key\` VARCHAR(64) NOT NULL,
+      \`active_jti\` VARCHAR(64) NOT NULL,
+      \`updated_at\` BIGINT NOT NULL,
+      PRIMARY KEY (\`account_key\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+
   schemaReady = true;
+}
+
+function getAccountKey(sub: string, src: 'env' | 'setup' | 'db', uid?: number): string {
+  if (src === 'db' && typeof uid === 'number') {
+    return `db:${uid}`;
+  }
+  return `owner:${sub.toLowerCase().slice(0, 56)}`;
 }
 
 function escapeLike(term: string): string {
@@ -699,6 +715,20 @@ async function authenticate(
         if (Array.isArray(revRows) && revRows.length > 0) {
           return { ok: false as const, message: 'Sesión cerrada. Inicia sesión nuevamente.' };
         }
+        const accountKey = getAccountKey(payload.sub, payload.src, payload.uid);
+        const [activeRows] = await conn.query(
+          `SELECT active_jti FROM \`panel_active_sessions\` WHERE account_key = ? LIMIT 1`,
+          [accountKey]
+        );
+        const activeRow = Array.isArray(activeRows)
+          ? (activeRows[0] as { active_jti?: string } | undefined)
+          : undefined;
+        if (activeRow?.active_jti && activeRow.active_jti !== payload.jti) {
+          return {
+            ok: false as const,
+            message: 'Se inició sesión en otro dispositivo. Tu sesión anterior fue cerrada por seguridad.',
+          };
+        }
         if (payload.src === 'db' && typeof payload.uid === 'number') {
           const [uRows] = await conn.query(
             `SELECT id, active, role, session_version FROM \`panel_users\` WHERE id = ? LIMIT 1`,
@@ -717,7 +747,7 @@ async function authenticate(
           if (tokenSv !== dbSv) {
             return {
               ok: false as const,
-              message: 'Tu sesión fue revocada por un administrador. Inicia sesión nuevamente.',
+              message: 'Tu sesión fue cerrada por seguridad. Inicia sesión nuevamente.',
             };
           }
           payload.role = row.role === 'senior' ? 'senior' : 'staff';
@@ -930,14 +960,23 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
               },
             });
 
+            const newJti = crypto.randomUUID();
+            const nowReg = Date.now();
+            await conn.query(
+              `INSERT INTO \`panel_active_sessions\` (account_key, active_jti, updated_at)
+               VALUES (?, ?, ?)
+               ON DUPLICATE KEY UPDATE active_jti = VALUES(active_jti), updated_at = VALUES(updated_at)`,
+              [getAccountKey(rawUser, 'db', uid), newJti, nowReg]
+            );
+
             await conn.commit();
             clearAttempts(clientKey);
 
-            const exp = Date.now() + TOKEN_TTL_MS;
+            const exp = nowReg + TOKEN_TTL_MS;
             const token = signSessionToken(
               {
                 sub: rawUser,
-                jti: crypto.randomUUID(),
+                jti: newJti,
                 exp,
                 role: assignedRole,
                 src: 'db',
@@ -996,9 +1035,26 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
         return jsonResponse({ error: 'Usuario o contraseña incorrectos.' }, 401);
       }
       clearAttempts(clientKey);
-      const exp = Date.now() + TOKEN_TTL_MS;
+      const ownerJti = crypto.randomUUID();
+      const nowOwnerMs = Date.now();
+      if (hasDbConfig(env)) {
+        try {
+          await withDb(env, async (conn) => {
+            await ensureTables(conn);
+            await conn.query(
+              `INSERT INTO \`panel_active_sessions\` (account_key, active_jti, updated_at)
+               VALUES (?, ?, ?)
+               ON DUPLICATE KEY UPDATE active_jti = VALUES(active_jti), updated_at = VALUES(updated_at)`,
+              [getAccountKey(envAdmin.username, 'env'), ownerJti, nowOwnerMs]
+            );
+          });
+        } catch {
+          // Best-effort single-session enforcement if DB temporarily unreachable
+        }
+      }
+      const exp = nowOwnerMs + TOKEN_TTL_MS;
       const token = signSessionToken(
-        { sub: envAdmin.username, jti: crypto.randomUUID(), exp, role: 'owner', src: 'env' },
+        { sub: envAdmin.username, jti: ownerJti, exp, role: 'owner', src: 'env' },
         secret
       );
       return jsonResponse({
@@ -1052,9 +1108,10 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
 
           const resolvedRole: 'senior' | 'staff' = staff.role === 'senior' ? 'senior' : 'staff';
           const nowLoginMs = Date.now();
+          const nextSv = Number(staff.session_version || 1) + 1;
           await conn.query(
-            `UPDATE \`panel_users\` SET last_login_at = ?, last_seen_at = ?, last_ip = ?, last_country = ? WHERE id = ?`,
-            [nowLoginMs, nowLoginMs, currentMaskedIp, currentCountry, staff.id]
+            `UPDATE \`panel_users\` SET last_login_at = ?, last_seen_at = ?, last_ip = ?, last_country = ?, session_version = ? WHERE id = ?`,
+            [nowLoginMs, nowLoginMs, currentMaskedIp, currentCountry, nextSv, staff.id]
           );
 
           if (countryChanged || ipPrefixChanged) {
@@ -1095,16 +1152,23 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
           }
 
           clearAttempts(clientKey);
-          const exp = Date.now() + TOKEN_TTL_MS;
+          const newJti = crypto.randomUUID();
+          await conn.query(
+            `INSERT INTO \`panel_active_sessions\` (account_key, active_jti, updated_at)
+             VALUES (?, ?, ?)
+             ON DUPLICATE KEY UPDATE active_jti = VALUES(active_jti), updated_at = VALUES(updated_at)`,
+            [getAccountKey(staff.username, 'db', staff.id), newJti, nowLoginMs]
+          );
+          const exp = nowLoginMs + TOKEN_TTL_MS;
           const token = signSessionToken(
             {
               sub: staff.username,
-              jti: crypto.randomUUID(),
+              jti: newJti,
               exp,
               role: resolvedRole,
               src: 'db',
               uid: staff.id,
-              sv: Number(staff.session_version || 1),
+              sv: nextSv,
             },
             secret
           );
@@ -1165,6 +1229,10 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
           await conn.query(
             `INSERT IGNORE INTO \`panel_revoked_tokens\` (jti, expires_at) VALUES (?, ?)`,
             [admin.jti, admin.exp]
+          );
+          await conn.query(
+            `DELETE FROM \`panel_active_sessions\` WHERE account_key = ? AND active_jti = ?`,
+            [getAccountKey(admin.sub, admin.src, admin.uid), admin.jti]
           );
           if (admin.src === 'db' && typeof admin.uid === 'number') {
             await conn.query(

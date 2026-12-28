@@ -171,26 +171,39 @@ export function SanctionsPanel({ session, onUnauthorized, onLogout }: SanctionsP
         ];
 
   useEffect(() => {
-    const sendHeartbeat = () => {
+    let cancelled = false;
+    const sendHeartbeat = async () => {
       if (document.visibilityState !== 'visible') return;
-      void fetch('/api/auth/heartbeat', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${session.token}` },
-      }).catch(() => {
+      try {
+        const res = await fetch('/api/auth/heartbeat', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${session.token}` },
+        });
+        if (res.status === 401 && !cancelled) {
+          const data = (await res.json().catch(() => ({}))) as { error?: string };
+          onUnauthorized(
+            data.error ||
+              'Se inició sesión en otro dispositivo. Tu sesión anterior fue cerrada por seguridad.'
+          );
+        }
+      } catch {
         // Ignore transient network errors during heartbeat
-      });
+      }
     };
-    sendHeartbeat();
-    const timer = window.setInterval(sendHeartbeat, 45_000);
+    void sendHeartbeat();
+    const timer = window.setInterval(() => {
+      void sendHeartbeat();
+    }, 20_000);
     const onVisible = () => {
-      if (document.visibilityState === 'visible') sendHeartbeat();
+      if (document.visibilityState === 'visible') void sendHeartbeat();
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => {
+      cancelled = true;
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [session.token]);
+  }, [session.token, onUnauthorized]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {

@@ -496,7 +496,23 @@ async function ensureStaffTables(db: mysql.Pool): Promise<void> {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
 
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS \`panel_active_sessions\` (
+      \`account_key\` VARCHAR(64) NOT NULL,
+      \`active_jti\` VARCHAR(64) NOT NULL,
+      \`updated_at\` BIGINT NOT NULL,
+      PRIMARY KEY (\`account_key\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+
   staffSchemaReadyKey = poolKey;
+}
+
+function getAccountKey(sub: string, src: 'env' | 'setup' | 'db', uid?: number): string {
+  if (src === 'db' && typeof uid === 'number') {
+    return `db:${uid}`;
+  }
+  return `owner:${sub.toLowerCase().slice(0, 56)}`;
 }
 
 function describePunishmentType(type: string): string {
@@ -568,13 +584,27 @@ async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction
     return;
   }
 
-  // Immediately revoke access or reflect role changes for DB users
-  if (payload.src === 'db' && typeof payload.uid === 'number') {
-    const db = getPool();
-    if (db) {
-      try {
-        await ensureStaffTables(db);
-        const [rows] = await db.query(
+  // Enforce single active device session & immediately revoke suspended DB users
+  const dbForAuth = getPool();
+  if (dbForAuth) {
+    try {
+      await ensureStaffTables(dbForAuth);
+      const accountKey = getAccountKey(payload.sub, payload.src, payload.uid);
+      const [activeRows] = await dbForAuth.query(
+        `SELECT active_jti FROM \`panel_active_sessions\` WHERE account_key = ? LIMIT 1`,
+        [accountKey]
+      );
+      const activeRow = Array.isArray(activeRows)
+        ? (activeRows[0] as { active_jti?: string } | undefined)
+        : undefined;
+      if (activeRow?.active_jti && activeRow.active_jti !== payload.jti) {
+        res.status(401).json({
+          error: 'Se inició sesión en otro dispositivo. Tu sesión anterior fue cerrada por seguridad.',
+        });
+        return;
+      }
+      if (payload.src === 'db' && typeof payload.uid === 'number') {
+        const [rows] = await dbForAuth.query(
           `SELECT id, active, role, session_version FROM \`panel_users\` WHERE id = ? LIMIT 1`,
           [payload.uid]
         );
@@ -594,10 +624,10 @@ async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction
           return;
         }
         payload.role = row.role === 'senior' ? 'senior' : 'staff';
-      } catch {
-        res.status(503).json({ error: 'No se pudo validar tu sesión en este momento.' });
-        return;
       }
+    } catch {
+      res.status(503).json({ error: 'No se pudo validar tu sesión en este momento.' });
+      return;
     }
   }
 
@@ -915,12 +945,21 @@ async function startServer() {
           },
         });
 
+        const newJti = crypto.randomUUID();
+        const nowReg = Date.now();
+        await conn.query(
+          `INSERT INTO \`panel_active_sessions\` (account_key, active_jti, updated_at)
+           VALUES (?, ?, ?)
+           ON DUPLICATE KEY UPDATE active_jti = VALUES(active_jti), updated_at = VALUES(updated_at)`,
+          [getAccountKey(rawUser, 'db', uid), newJti, nowReg]
+        );
+
         await conn.commit();
         clearAttempts(clientKey);
-        const exp = Date.now() + TOKEN_TTL_MS;
+        const exp = nowReg + TOKEN_TTL_MS;
         const token = signSessionToken({
           sub: rawUser,
-          jti: crypto.randomUUID(),
+          jti: newJti,
           exp,
           role: assignedRole,
           src: 'db',
@@ -1023,10 +1062,26 @@ async function startServer() {
         return;
       }
       clearAttempts(clientKey);
-      const exp = Date.now() + TOKEN_TTL_MS;
+      const ownerJti = crypto.randomUUID();
+      const nowOwnerMs = Date.now();
+      const ownerDb = getPool();
+      if (ownerDb) {
+        try {
+          await ensureStaffTables(ownerDb);
+          await ownerDb.query(
+            `INSERT INTO \`panel_active_sessions\` (account_key, active_jti, updated_at)
+             VALUES (?, ?, ?)
+             ON DUPLICATE KEY UPDATE active_jti = VALUES(active_jti), updated_at = VALUES(updated_at)`,
+            [getAccountKey(envAdmin.username, 'env'), ownerJti, nowOwnerMs]
+          );
+        } catch {
+          // Best-effort single-session enforcement
+        }
+      }
+      const exp = nowOwnerMs + TOKEN_TTL_MS;
       const token = signSessionToken({
         sub: envAdmin.username,
-        jti: crypto.randomUUID(),
+        jti: ownerJti,
         exp,
         role: 'owner',
         src: 'env',
@@ -1046,10 +1101,26 @@ async function startServer() {
           return;
         }
         clearAttempts(clientKey);
-        const exp = Date.now() + TOKEN_TTL_MS;
+        const setupJti = crypto.randomUUID();
+        const nowSetupMs = Date.now();
+        const setupDb = getPool();
+        if (setupDb) {
+          try {
+            await ensureStaffTables(setupDb);
+            await setupDb.query(
+              `INSERT INTO \`panel_active_sessions\` (account_key, active_jti, updated_at)
+               VALUES (?, ?, ?)
+               ON DUPLICATE KEY UPDATE active_jti = VALUES(active_jti), updated_at = VALUES(updated_at)`,
+              [getAccountKey(stored.username, 'setup'), setupJti, nowSetupMs]
+            );
+          } catch {
+            // Best-effort single-session enforcement
+          }
+        }
+        const exp = nowSetupMs + TOKEN_TTL_MS;
         const token = signSessionToken({
           sub: stored.username,
-          jti: crypto.randomUUID(),
+          jti: setupJti,
           exp,
           role: 'owner',
           src: 'setup',
@@ -1097,9 +1168,10 @@ async function startServer() {
           );
 
           const nowLoginMs = Date.now();
+          const nextSv = Number(staff.session_version || 1) + 1;
           await db.query(
-            `UPDATE \`panel_users\` SET last_login_at = ?, last_seen_at = ?, last_ip = ?, last_country = ? WHERE id = ?`,
-            [nowLoginMs, nowLoginMs, maskedCurrentIp, currentCountry, staff.id]
+            `UPDATE \`panel_users\` SET last_login_at = ?, last_seen_at = ?, last_ip = ?, last_country = ?, session_version = ? WHERE id = ?`,
+            [nowLoginMs, nowLoginMs, maskedCurrentIp, currentCountry, nextSv, staff.id]
           );
 
           if (changedCountry || changedNetwork) {
@@ -1142,16 +1214,22 @@ async function startServer() {
           clearAttempts(clientKey);
           const resolvedRole: 'senior' | 'staff' =
             staff.role === 'senior' ? 'senior' : 'staff';
-          const sessionVersion = Number(staff.session_version || 1);
-          const exp = Date.now() + TOKEN_TTL_MS;
+          const newJti = crypto.randomUUID();
+          await db.query(
+            `INSERT INTO \`panel_active_sessions\` (account_key, active_jti, updated_at)
+             VALUES (?, ?, ?)
+             ON DUPLICATE KEY UPDATE active_jti = VALUES(active_jti), updated_at = VALUES(updated_at)`,
+            [getAccountKey(staff.username, 'db', staff.id), newJti, nowLoginMs]
+          );
+          const exp = nowLoginMs + TOKEN_TTL_MS;
           const token = signSessionToken({
             sub: staff.username,
-            jti: crypto.randomUUID(),
+            jti: newJti,
             exp,
             role: resolvedRole,
             src: 'db',
             uid: staff.id,
-            sv: sessionVersion,
+            sv: nextSv,
           });
           res.json({
             token,
@@ -1201,17 +1279,21 @@ async function startServer() {
   app.post('/api/auth/logout', requireAuth, async (req: AuthedRequest, res) => {
     if (req.admin) {
       revokedTokens.set(req.admin.jti, req.admin.exp);
-      if (req.admin.src === 'db' && typeof req.admin.uid === 'number') {
-        const db = getPool();
-        if (db) {
-          try {
-            await ensureStaffTables(db);
+      const db = getPool();
+      if (db) {
+        try {
+          await ensureStaffTables(db);
+          await db.query(
+            `DELETE FROM \`panel_active_sessions\` WHERE account_key = ? AND active_jti = ?`,
+            [getAccountKey(req.admin.sub, req.admin.src, req.admin.uid), req.admin.jti]
+          );
+          if (req.admin.src === 'db' && typeof req.admin.uid === 'number') {
             await db.query(`UPDATE \`panel_users\` SET last_seen_at = 0 WHERE id = ?`, [
               req.admin.uid,
             ]);
-          } catch {
-            // Non-blocking logout reset
           }
+        } catch {
+          // Non-blocking logout reset
         }
       }
     }
