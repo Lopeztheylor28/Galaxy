@@ -5,63 +5,116 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
 }
 
+interface NavigatorWithUAData extends Navigator {
+  userAgentData?: { mobile?: boolean };
+  standalone?: boolean;
+}
+
+// Capture the native install prompt once at module level so it is never lost
+// across route/view switches (e.g. LoginScreen -> SanctionsPanel).
+let cachedDeferredPrompt: BeforeInstallPromptEvent | null = null;
+let cachedInstalled = false;
+const promptListeners = new Set<() => void>();
+
+function notifyListeners() {
+  promptListeners.forEach((listener) => listener());
+}
+
+if (typeof window !== 'undefined') {
+  const nav = window.navigator as NavigatorWithUAData;
+  cachedInstalled =
+    window.matchMedia?.('(display-mode: standalone)').matches === true ||
+    nav.standalone === true;
+
+  window.addEventListener('beforeinstallprompt', (e: Event) => {
+    e.preventDefault();
+    cachedDeferredPrompt = e as BeforeInstallPromptEvent;
+    notifyListeners();
+  });
+
+  window.addEventListener('appinstalled', () => {
+    cachedInstalled = true;
+    cachedDeferredPrompt = null;
+    notifyListeners();
+  });
+
+  window.matchMedia?.('(display-mode: standalone)').addEventListener?.('change', (e) => {
+    if (e.matches) {
+      cachedInstalled = true;
+      cachedDeferredPrompt = null;
+      notifyListeners();
+    }
+  });
+}
+
 function detectMobileDevice(): boolean {
   if (typeof window === 'undefined') return false;
-  const ua = window.navigator.userAgent || '';
+  const nav = window.navigator as NavigatorWithUAData;
+  if (nav.userAgentData?.mobile === true) {
+    return true;
+  }
+  const ua = nav.userAgent || '';
   if (/android|iphone|ipad|ipod|iemobile|opera mini|mobile/i.test(ua)) {
     return true;
   }
-  const hasCoarsePointer = window.matchMedia?.('(pointer: coarse)').matches;
-  return Boolean(hasCoarsePointer && window.innerWidth < 1024);
+  // Also catch phones/tablets using "Desktop site" mode (touchscreen + coarse pointer)
+  const hasCoarsePointer = window.matchMedia?.('(pointer: coarse)').matches === true;
+  return hasCoarsePointer && (nav.maxTouchPoints || 0) > 0;
+}
+
+function detectIOS(): boolean {
+  if (typeof window === 'undefined') return false;
+  const nav = window.navigator as NavigatorWithUAData;
+  const ua = (nav.userAgent || '').toLowerCase();
+  if (/iphone|ipad|ipod/.test(ua)) {
+    return true;
+  }
+  // iPadOS 13+ reports Macintosh UA with multi-touch
+  return /macintosh/.test(ua) && (nav.maxTouchPoints || 0) > 1;
 }
 
 export function usePWAInstall() {
-  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
-  const [isInstalled, setIsInstalled] = useState(false);
-  const [isIOS, setIsIOS] = useState(false);
-  const [isMobile, setIsMobile] = useState(false);
+  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(
+    () => cachedDeferredPrompt
+  );
+  const [isInstalled, setIsInstalled] = useState<boolean>(() => cachedInstalled);
+  const [isIOS, setIsIOS] = useState<boolean>(() => detectIOS());
+  const [isMobile, setIsMobile] = useState<boolean>(() => detectMobileDevice());
 
   useEffect(() => {
-    const isStandalone =
-      window.matchMedia('(display-mode: standalone)').matches ||
-      (window.navigator as unknown as { standalone?: boolean }).standalone === true;
-    setIsInstalled(isStandalone);
+    const syncPrompt = () => {
+      setDeferredPrompt(cachedDeferredPrompt);
+      setIsInstalled(cachedInstalled);
+    };
 
-    const userAgent = window.navigator.userAgent.toLowerCase();
-    setIsIOS(/iphone|ipad|ipod/.test(userAgent));
+    syncPrompt();
+    setIsIOS(detectIOS());
     setIsMobile(detectMobileDevice());
 
-    const handleResize = () => setIsMobile(detectMobileDevice());
-    const handleBeforeInstallPrompt = (e: Event) => {
-      e.preventDefault();
-      setDeferredPrompt(e as BeforeInstallPromptEvent);
+    promptListeners.add(syncPrompt);
+    const handleResize = () => {
+      setIsMobile(detectMobileDevice());
+      setIsIOS(detectIOS());
     };
-    const handleAppInstalled = () => {
-      setIsInstalled(true);
-      setDeferredPrompt(null);
-    };
-
     window.addEventListener('resize', handleResize);
-    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
-    window.addEventListener('appinstalled', handleAppInstalled);
 
     return () => {
+      promptListeners.delete(syncPrompt);
       window.removeEventListener('resize', handleResize);
-      window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
-      window.removeEventListener('appinstalled', handleAppInstalled);
     };
   }, []);
 
   const install = async () => {
-    if (!deferredPrompt) return false;
-    await deferredPrompt.prompt();
-    const { outcome } = await deferredPrompt.userChoice;
+    const promptEvent = cachedDeferredPrompt || deferredPrompt;
+    if (!promptEvent) return false;
+    await promptEvent.prompt();
+    const { outcome } = await promptEvent.userChoice;
+    cachedDeferredPrompt = null;
     if (outcome === 'accepted') {
-      setIsInstalled(true);
-      setDeferredPrompt(null);
-      return true;
+      cachedInstalled = true;
     }
-    return false;
+    notifyListeners();
+    return outcome === 'accepted';
   };
 
   return {
